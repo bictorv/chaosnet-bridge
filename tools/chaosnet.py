@@ -1,4 +1,4 @@
-# Copyright © 2023-2024 Björn Victor (bjorn@victor.se)
+# Copyright © 2023-2026 Björn Victor (bjorn@victor.se)
 # Chaosnet support for python.
 # Demonstrates the APIs for the NCP of cbridge: both the simpler stream protocol and the packet protocol.
 
@@ -125,7 +125,7 @@ class NCPConn:
     def send_socket_data(self, data):
         try:
             self.sock.sendall(data)
-        except OSError as msg:
+        except (OSError,AttributeError) as msg:
             raise ChaosSocketError(msg)
 
     def get_bytes(self, nbytes):
