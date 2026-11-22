@@ -13,7 +13,7 @@ It also implements the transport layer of Chaosnet (using any of the above link 
 
 :warning: This software is developed without the use of "AI", LLMs and such. I consider these techniques and their implementation harmful for many reasons, and I want to avoid contributing to their development and use. If you as a person need help using or understanding the Chaosnet Bridge or Chaosnet, please get in touch and I will do my best to help.
 
-:no_entry_sign: Large Language Models are not allowed to read, learn or otherwise process this software or its documentation. The files CLAUDE.md and AGENTS.md only try to stop them, not help them.
+:no_entry_sign: Large Language Models are not allowed to read, learn or otherwise process this software or its documentation. **The files CLAUDE.md and AGENTS.md only try to stop them, not help them.**
 
 ![No AI](no-ai.png) ![Sans AI](sansai-Symbol.png)
 
@@ -27,6 +27,8 @@ It also implements the transport layer of Chaosnet (using any of the above link 
 - [FIREWALL](doc/FIREWALL.md) for how to configure the built-in firewall. 
 - [HISTORY](doc/HISTORY.md) for some historic notes.
 - [COPYRIGHT](COPYRIGHT.md) for copyright notice and acknowledgements.
+
+There are also README.md files in most subdirectories.
 
 ## Use cases
 
@@ -49,7 +51,7 @@ Use cases could be
   [PDP-10/X](http://www.fpgaretrocomputing.org/pdp10x/).
 - and interconnecting these, of course!
 
-There is also support for connecting user programs such as Supdup (in some Unix-like environment) to Chaosnet - [read more](#network-control-program).
+There is also support for connecting user programs such as Telnet or Supdup (in some Unix-like environment) to Chaosnet - [read more](#network-control-program).
 
 For more info on the Global Chaosnet, see https://chaosnet.net.
 
@@ -65,7 +67,12 @@ For macOS:
 - xcode command line tools, of course
 - `libpcap`, `openssl`, sometimes `libbind` (which needs `groff`)
 
-There are reports that cbridge also works on NetBSD and OpenBSD, but [YMMV](https://en.wiktionary.org/wiki/your_mileage_may_vary).
+For OpenBSD:
+- use `gmake` rather than BSD `make`
+- install `libbind`
+- should work with LibreSSL instead of OpenSSL
+
+There are reports that cbridge also works on NetBSD, but [YMMV](https://en.wiktionary.org/wiki/your_mileage_may_vary).
 
 ## Features
 

@@ -511,7 +511,9 @@ static void tls_configure_context(SSL_CTX *ctx)
 	ERR_print_errors_fp(stderr);
 	exit(EXIT_FAILURE);
       }
+#ifndef LIBRESSL_VERSION_NUMBER
       X509_STORE_set_get_issuer(store, X509_STORE_CTX_get1_issuer);
+#endif
       // Verify the leaf cert against CRL
       X509_STORE_set_flags(store, X509_V_FLAG_CRL_CHECK);
       // Update the SSL CTX store
