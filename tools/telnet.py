@@ -653,7 +653,7 @@ def handle_escape(sock, ch, tin):
         return None
     elif ch == b"s":
         if iacdebug:
-            dprint("Refused options: "+", ".join(map(lambda x:x.name, refused_options))+"\r")
+            dprint("Refused options: "+(", ".join(map(lambda x:x.name, refused_options)) if len(refused_options) > 0 else "None")+"\r")
         dprint("Local status:\r")
         dprint(" Enabled here: "+", ".join(map(lambda x:x.name, enabled_here))+"\r")
         dprint(" Enabled there: "+", ".join(map(lambda x:x.name, enabled_there))+"\r")
