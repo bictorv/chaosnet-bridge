@@ -2150,6 +2150,9 @@ print_stats(int sig)
 #endif
 #if CHAOS_TLS
     if (do_tls || do_tls_server) {
+#ifdef OPENSSL_VERSION_TEXT	// also defined by LibreSSL
+      printf("Using %s\n", OPENSSL_VERSION_TEXT);
+#endif
       printf("Using TLS myaddrs %#o",tls_myaddrs[0]);
       for (i = 1; i < tls_n_myaddrs; i++)
 	printf(",%#o", tls_myaddrs[i]);

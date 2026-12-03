@@ -13,6 +13,8 @@ There are different reasons to want to use TLS:
   nice/secure. TLS helps with authentication. 
 - additionally, (sometimes) this type of connection seems to give a faster connection than Chaos-over-UDP.
 
+A minimum of TLS 1.3 must be supported (which is implemented by e.g. OpenSSL 3.5 and later).
+
 When configured as a client using Chaos-over-TLS, you need a
 certificate matching that of the server you're connecting to. Here's how.
 

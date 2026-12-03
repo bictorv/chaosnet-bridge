@@ -184,6 +184,9 @@ parse_tls_config_line()
     fprintf(stderr,"tls: meaningless to set accept_timeout unless server.\n");
   }
   if (verbose) {
+#ifdef OPENSSL_VERSION_TEXT	// also defined by LibreSSL
+    printf("Using %s\n", OPENSSL_VERSION_TEXT);
+#endif
     printf("Using TLS myaddrs %#o",tls_myaddrs[0]);
     for (int i = 1; i < tls_n_myaddrs; i++)
       printf(",%#o", tls_myaddrs[i]);
@@ -429,7 +432,12 @@ static SSL_CTX *tls_create_some_context(const SSL_METHOD *method)
 	ERR_print_errors_fp(stderr);
 	exit(EXIT_FAILURE);
     }
-
+    // This is the level of acceptable security these days (end of 2026)
+    if (SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION) == 0) {
+      perror("Failed to set minimum TLS version");
+      ERR_print_errors_fp(stderr);
+      exit(EXIT_FAILURE);
+    }
     return ctx;
 }
 
@@ -437,24 +445,19 @@ static SSL_CTX *tls_create_client_context()
 {
   const SSL_METHOD *method;
 
-    method = SSLv23_client_method();
+    method = TLS_client_method();
     return tls_create_some_context(method);
 }
 
 static SSL_CTX *tls_create_server_context()
 {
    const SSL_METHOD *method;
-    method = SSLv23_server_method();
+    method = TLS_server_method();
     return tls_create_some_context(method);
 }
 
 static void tls_configure_context(SSL_CTX *ctx)
 {
-  // Auto-select elliptic curve
-#ifdef SSL_CTX_set_ecdh_auto
-    SSL_CTX_set_ecdh_auto(ctx, 1);
-#endif
-
     /* Set the key and cert */
     if (SSL_CTX_use_certificate_file(ctx, tls_cert_file, SSL_FILETYPE_PEM) <= 0) {
         ERR_print_errors_fp(stderr);
