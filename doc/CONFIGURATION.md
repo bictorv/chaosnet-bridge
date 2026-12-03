@@ -24,12 +24,15 @@ Use max one of each of these. Collect all arguments on one command, rather than 
 
 Below, *%o* means an octal number, and square brackets [ ] are around optional parameters.
 
-- `chaddr` *%o*
+- `myhost` *name*
 
-    set my default chaos address - but it might be better to use explicit `myaddr` parameters for each link (except for CHUDP servers, below, which use the `chaddr` parameter, oddly)
+	set my local Chaosnet host name, for STATUS, to *name*, and if DNS is supported, look up *name* in DNS, and add all its addresses to the set of local Chaosnet addresses (as if done by `chaddr`). (*Note*: if you use non-standard DNS servers, put the `dns` configuration line (see below) before the `myhost` line.)
+- `chaddr` *%olist*
+
+    add the addresses in *%olist* (a space-separated list of octal values) to the local Chaosnet addresses.
 - `myname` *name*
 
-	set my Chaosnet host name, max 32 bytes, for STATUS. If DNS is supported, the main/first/default chaos address (e.g. the `chaddr` parameter) is looked up and used for *name* (up to the first period), if available, otherwise defaults to "real" local host name up to first period, prettified a little.
+	set my Chaosnet host name, max 32 bytes, for STATUS, similar to `myhost` but without setting addresses. (Can be used to override the name used for STATUS from the one given in `myhost`.)
 - `chudp` *portnr* [`dynamic` \| `static` \| `ipv6` \| `debug` off/on ]
 
 	set my chudp portnr (default 42042). If `dynamic`, add new chudp links [dynamically](#dynamic-links-and-routes) when receiving pkts from unknown sources. With ipv6 option, listens to both v4 and v6 (enabled also by defining a chudp link where the host has an ipv6 addr). With debug on, prints some debug stuff. 
@@ -57,7 +60,7 @@ Below, *%o* means an octal number, and square brackets [ ] are around optional p
 
 	set the DNS IP servers (which should handle CH records, default above; comma-separated list without whitespace around commas), the domain of "local" CH class addresses (default above, no ending dot), enable/disable forwarding of pkts received on the "DNS" contact name (default off), and enable trace printouts (default off). DNS is used internally by the TLS server/client to look up the certificate CN (of server and client) as Chaos hosts, looking for their addresses, and also by the [NCP](NCP.md) to look up addresses.
 	
-	For redundancy, more than one DNS server can be listed, but almost always the default `dns.chaosnet.net` suffices.
+	For redundancy, more than one DNS server can be listed, but almost always the default `dns.chaosnet.net` suffices (which currently includes all nameservers for the Global Chaosnet).
 
 - `private` [ `subnet` *list* ] [ `hosts` *hostsfile* ]
 
@@ -66,6 +69,9 @@ Below, *%o* means an octal number, and square brackets [ ] are around optional p
 - `firewall ` [ `enabled` no/yes ] [ `debug` off/on ] [ `log` off/on ] [ `rules` *filename* ]
 
 	Configures the firewall - see [FIREWALL](FIREWALL.md) for more info.
+
+If `myhost` and `myname` are not used, and DNS is supported, the main/first/default Chaos address (e.g. the first `chaddr` parameter) is looked up and used for the local Chaosnet host name (used in STATUS) (up to the first period). If DNS is not supported, the local host name defaults to the name of the host running cbridge, up to first period, prettified a little.
+
 
 ### LINKDEF:
 You can define links of two types: for whole subnets, and for individual hosts. Here, *LINKTYPE* is one of several possible link types, see [below](#linktype).

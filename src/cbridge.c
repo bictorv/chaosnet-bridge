@@ -1958,23 +1958,50 @@ parse_config_line(char *line)
   if (tok[0] == '#' || tok[0] == ';')
     return 0;			// Comment
   if (strcasecmp(tok, "chaddr") == 0) {
+    u_short sval;
+    while (nchaddr < NCHADDR) {
+      tok = strtok(NULL," \t\r\n");
+      if (tok != NULL) {
+	if (sscanf(tok,"%ho",&sval) != 1) {
+	  fprintf(stderr,"chaddr: bad octal argument %s\n",tok);
+	  return -1;
+	} else if (!valid_chaos_host_address(sval)) {
+	  fprintf(stderr,"chaddr: bad address %#o (both net and host part must be non-zero)\n", sval);
+	  return -1;
+	} else if (verbose)
+	  printf("Adding local Chaos address %#o\n", sval);
+	mychaddr[nchaddr++] = sval;
+	if (nchaddr >= NCHADDR) {
+	  fprintf(stderr,"out of local chaos addresses, please increase NCHADDR from %d\n",
+		  NCHADDR);
+	  return -1;
+	}
+      } else
+	break;
+    }
+    return 0;
+  }
+  else if (strcasecmp(tok, "myhost") == 0) {
     tok = strtok(NULL," \t\r\n");
-    if (tok != NULL) {
-      u_short sval;
-      if (nchaddr >= NCHADDR) {
-	fprintf(stderr,"out of local chaos addresses, please increas NCHADDR from %d\n",
-		NCHADDR);
-	return -1;
+#if CHAOS_DNS
+    u_short myaddrs[16];
+    int naddrs = dns_addrs_of_name((u_char *)tok, (u_short *)&myaddrs, 16);
+    if (naddrs <= 0) {
+      fprintf(stderr,"%%%% myhost: could not find Chaosnet addresses for '%s' (add them with \"chaddr\").\n", 
+	      tok);
+    } else {
+      for (int i = 0; (i < naddrs) && (nchaddr < NCHADDR); i++) {
+	if (verbose)
+	  printf("Adding local Chaos address %#o\n", myaddrs[i]);
+	add_mychaddr(myaddrs[i]);
       }
-      if (sscanf(tok,"%ho",&sval) != 1) {
-	fprintf(stderr,"chaddr: bad octal argument %s\n",tok);
-	return -1;
-      } else if (!valid_chaos_host_address(sval)) {
-	fprintf(stderr,"chaddr: bad address %#o (both net and host part must be non-zero)\n", sval);
-	return -1;
-      } else if (verbose)
-	printf("Using default Chaos address %#o\n", sval);
-      mychaddr[nchaddr++] = sval;
+    }
+#endif
+    if (strlen(tok) < sizeof(myname)) {
+      strncpy(myname, tok, sizeof(myname));
+    } else {
+      fprintf(stderr,"%%%% myhost parameter too long: max %zu bytes allowed.\n", sizeof(myname));
+      return -1;
     }
     return 0;
   }
