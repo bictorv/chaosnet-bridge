@@ -32,7 +32,7 @@ There are also README.md files in most subdirectories.
 
 ## Use cases
 
-You can configure the bridge to connect subnets and/or individual hosts. 
+You can configure the bridge to connect subnets and/or individual hosts. See [EXAMPLES](doc/EXAMPLES.md) for example configurations!
 
 Use cases could be
 - connecting ITSes running on klh10 or simh, or [the usim CADR emulator](https://tumbleweed.nu/lm-3/).

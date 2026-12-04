@@ -480,6 +480,8 @@ print_routing_table()
 	       rttbl_host[i].rt_cost,
 	       rttbl_host[i].rt_cost_updated > 0 ? time(NULL) - rttbl_host[i].rt_cost_updated : 0);
 #if CHAOS_TLS
+	if (rttbl_host[i].rt_dwild)
+	  printf("\twild");
 	if (rttbl_host[i].rt_tls_muxed[0] != 0) {
 	  int j;
 	  printf("\tmux: %o", rttbl_host[i].rt_tls_muxed[0]);
@@ -1843,6 +1845,11 @@ parse_link_config()
   }
 #if CHAOS_TLS
   if (rt->rt_link == LINK_TLS) {
+    // Make sure myaddrs are there
+    if ((rt->rt_myaddr != 0) && !is_tls_myaddr(rt->rt_myaddr)) {
+      if (tls_debug) fprintf(stderr,"TLS: adding tls_myaddr %#o\n", rt->rt_myaddr);
+      tls_myaddrs[tls_n_myaddrs++] = rt->rt_myaddr;
+    }
     // Copy the mux addresses for convenience
     memcpy(tlsdest[tlsdest_len - 1].tls_muxed, rt->rt_tls_muxed, sizeof(tlsdest[tlsdest_len - 1].tls_muxed));
     int i, j, found = 0;
@@ -1867,28 +1874,24 @@ parse_link_config()
       } else
 	found = 0;		// look for next mux address
     }
-    if ((addr != 0) && ((addr >> 8) != (rt->rt_myaddr >> 8))) { // note: 0 is OK for "unknown" addresses
-      fprintf(stderr,"Error: TLS destination address %o must be on same subnet as TLS \"myaddr\" %o\n",
+    if ((addr != 0) &&	      // note: 0 is OK for "unknown" addresses
+	((!subnetp && ((addr >> 8) != (rt->rt_myaddr >> 8))) ||
+	 (subnetp && (addr != (rt->rt_myaddr >> 8))))) {
+    fprintf(stderr,"Error: TLS destination address %o must be on same subnet as TLS \"myaddr\" %o\n",
 	      addr, rt->rt_myaddr);
 	return -1;
+    }
+    // Hack: we already checked myaddr, and can now treat this as "host unknown".
+    // The tls_addr field will be corrected when the connection comes up in tls_connector
+    if (subnetp) {
+      addr = 0;
+      rt->rt_dest = 0;
+      rt->rt_dwild = 1;
+      subnetp = 0;		// to make host routing table entry
     }
     tlsdest[tlsdest_len - 1].tls_addr = addr;
     if (addr == 0) tlsdest[tlsdest_len - 1].tls_dwild = 1; // remember it's a "wild" address (cf tls_connector)
     tlsdest[tlsdest_len - 1].tls_myaddr = rt->rt_myaddr;
-    if (subnetp) {
-      fprintf(stderr,"Error: TLS links must be to hosts, not subnets.\n"
-	      "Change\n"
-	      " link tls %s subnet %o\n"
-	      "to\n"
-	      " link tls %s host NN\n"
-	      " route subnet %o bridge NN\n"
-	      "where NN is the actual tls host\n",
-	      tlsdest[tlsdest_len -1].tls_name, 
-	      addr,
-	      tlsdest[tlsdest_len -1].tls_name, 
-	      addr);
-      return -1;
-    }
   }
 #endif // CHAOS_TLS
 #if CHAOS_IP
@@ -2143,7 +2146,12 @@ validate_mychaddrs_links(void)
   int i, h, found = 0;
   for (i = 0; i < nchaddr; i++) {
     for (h = 0; h < rttbl_host_len; h++) {
-      if ((rttbl_host[h].rt_dest >> 8) == (mychaddr[i] >> 8)) {
+      if (((rttbl_host[h].rt_dest >> 8) == (mychaddr[i] >> 8)) ||
+          // TLS links can have unspecified destination
+	  ((rttbl_host[h].rt_link == LINK_TLS) &&
+	   (rttbl_host[h].rt_dest == 0) && (rttbl_host[h].rt_dwild == 1) && 
+	   // as long as myaddr is there
+	   (rttbl_host[h].rt_myaddr == mychaddr[i]))) {
 	// continue with next mychaddr
 	found = 1;
 	break;

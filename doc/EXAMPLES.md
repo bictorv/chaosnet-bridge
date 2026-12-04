@@ -2,6 +2,38 @@
 
 Some examples of configurations.
 
+## Example: quick start
+
+To get started quickly with cbridge on a private Chaosnet (e.g. on a PiDP) and one or more local systems:
+
+    ; Set up my local addresses
+	chaddr 177001
+	; and my name
+	myname MyHost
+	; Listen to Chaos-over-UDP on the standard port
+	chudp 42042
+	; Set up the chaos-over-udp link to the local system
+	link chudp 127.0.0.1:42043 host 177002
+	; ... add similar links for other local systems
+	
+If you get connected to the [Global Chaosnet](https://chaosnet.net/global), and thus have your addresses in the DNS:
+
+    ; Set up name and my global addresses from DNS
+	myhost MyHost.mydomain.org
+	; IF you ALSO have a private Chaosnet, use "chaddr" as above to add those private addresses
+	;
+	; Configure my TLS key and cert (see TLS.md)
+	tls key private/my.key.pem cert certs/my.cert.pem
+	;
+	; Listen to Chaos-over-UDP on the standard port
+	chudp 42042
+	; Set up the chaos-over-udp link to the local system (e.g. address 2666)
+	link chudp 127.0.0.1:42043 host 2666
+	; ... add similar links for other local systems
+	;
+	; And the link to the Global Chaosnet
+	link tls router.chaosnet.net subnet 6
+
 ## Example: klh10
 
 A slightly complex, but general, example. See the next example for a simpler setup with a single klh10.
@@ -9,12 +41,14 @@ A slightly complex, but general, example. See the next example for a simpler set
 The example assumes you run an ITS system (e.g. on klh10), and a local Chaosnet network over Ethernet, and you use subnet 14 (octal). 
 In this example, you connect to the Global Chaosnet [over TLS](TLS.md), and you have been assigned address 3171 for connecting to it (cf Routing Basics).
 
-    ; My default Chaosnet address
-    chaddr 6001
+(This also shows how you can specify more than one address in `chaddr`.)
+
+    ; My Chaosnet addresses
+    chaddr 6001 3171
 	; Configure my TLS key and cert (see TLS.md)
 	tls key private/my.key.pem cert certs/my.cert.pem
     ; Define a Chaos-over-TLS link to the Global Chaosnet router. Its address might occasionally change, so keep it unspecified.
-    link tls router.chaosnet.net host unknown myaddr 3171
+    link tls router.chaosnet.net subnet 6
     ; Define a local Chaos-over-Ether on the eth0 interface, for subnet nr 14 (hosts 6001-6376)
     link ether eth0 subnet 14
     ; A chaos-over-udp link to the ITS configured below
@@ -53,7 +87,7 @@ For cbridge, you can use the following (after [getting yourself a cerificate](TL
     ; FIRST define the link to my KLH10
     link chudp localhost:42043 host 3172 myaddr 3171
     ; THEN define the link to the central, with the mux parameter
-    link tls router.chaosnet.net host unknown myaddr 3171 mux 3072
+    link tls router.chaosnet.net subnet 6 mux 3072
 
 (The "mux" setup works not only for a single klh10, but also up to four local hosts.)
 
@@ -70,7 +104,7 @@ First, [create a certificate request](TLS.md) and get a certificate back. Then, 
 	; Configure my TLS key and cert (see TLS.md)
 	tls key private/my.key.pem cert certs/my.cert.pem
 	; Define a TLS link to the main router over IP
-	link tls router.chaosnet.net host unknown myaddr 3077
+	link tls router.chaosnet.net subnet 6
 
 This should enable you to use e.g. [supdup](https://github.com/PDP-10/supdup) to connect to ITS systems,  [hostat](hostat.c) to check the status of systems, or [finger](finger.py) to check who is logged in.
 
@@ -116,6 +150,7 @@ You can of course change LOCAL-BRIDGE and LOCAL-CADR to something more personal.
 Such a file is used by both usim (the emulator) and the Lisp Machine system on the emulated CADR, where it lives in `SYS:SITE;HOSTS.TEXT`.
 
 ### In usim.ini
+[*Note*: This might be out-of-date, as usim is developing.]
 
   - `hosts=hosts.text` where `hosts.text` is a Chaosnet host table which has entries for at least your usim/CADR machine and the cbridge (see above).
   - `myname=`*myname* where *myname* is your host name in the hosts file, such as `LOCAL-CADR`.
@@ -138,7 +173,7 @@ This example is for running a local network, with the usim on the same machine. 
 	; Set up a firewall to protect the CADR
 	firewall enabled yes log on rules cbridge-rules.conf
 	; Set up the chaos-over-udp link to the CADR
-	link chudp 127.0.0.1:42043 host 177041 myaddr 177001
+	link chudp 127.0.0.1:42043 host 177041
 
 For the firewall rules, I recommend something like this as a start. It protects the most sensitive servers from remote access outside your local network. I **strongly recommend** that you add the firewall setting even if you are only using a local network for now, since it's easy to forget if you at some point would join the Global Chaosnet. See [the firewall doc](FIREWALL.md) for more info.
 
@@ -155,38 +190,6 @@ For the firewall rules, I recommend something like this as a start. It protects 
 	"FILE" from any reject
 	"REMOTE-DISK" from any reject
 	"BAND-TRANSFER" from any reject
-
-## Example: MX-11
-
-A different example is the (historical) config for MX-11 (aka router.chaosnet.net). (It has long been superseded by MX12, with a more complex config.)
-
-The MX-11 served as a hub for a number of hosts connecting through
-CHUDP (mostly ITS systems, but also BSD and MINITS). They have
-individual addresses on net 6. 
-
-    ; The name of MX-11 (used e.g. in STATUS replies):
-    myname MX-11
-    ; The "main" Chaosnet address of MX-11 (on net 6) is
-    chaddr 3040
-    ; Listen to CHUDP on the standard port, also over IPv6
-    chudp 42042 ipv6
-    ; Also act as a TLS server for Chaos-over-TLS
-    tls key private/router.chaosnet.net.key.pem cert certs/router.chaosnet.net.cert.pem ca-chain ca-chain.cert.pem ipv6 server
-
-The config for the CHUDP hosts consists of lines
-
-    link chudp hostN host addrN
-
-where `hostN` is the host name or IP of a host, and `addrN` is its
-Chaosnet addess. 
-
-Additionally, MX-11 connects to the local ethernet (where an old
-Symbolics lisp machine might be running). NOTE the declaration of
-"myaddr" for net 1 below, which means that packets cbridge sends on this net
-are sent from address 440. A router/bridge should always have (and
-use) an address specific to each net.
-
-    link ether eth0 subnet 1 myaddr 440
 
 ## Example: Chaos-over-IP
 
@@ -229,7 +232,7 @@ The typical cbridge.conf file on your PiDP-10 looks like this:
 	private hosts /opt/pidp10/bin/chaos-hosts
 	link chudp localhost:44042 host 177002 myaddr 177001
 
-Suppose you have another  system, like a desktop, you want to connect to the ITS system (for using `supdup`, `mlftp` or other fancy tools). 
+Suppose you have another system, like a desktop, you want to connect to the ITS system (for using `supdup`, `mlftp` or other fancy tools). 
 
 The easiest way would be to configure a cbridge on your desktop with the following configuration:
 
@@ -242,7 +245,7 @@ The easiest way would be to configure a cbridge on your desktop with the followi
     ; Use a copy of the same hosts file for local hosts
     private hosts chaos-hosts
     ; Here is the link to the PiDP cbridge
-    link chudp pidp:44041 host 177001 myaddr 177003
+    link chudp pidp:44041 host 177001
     ; And here is an explicit route to the ITS system
     route host 177002 bridge 177001 myaddr 177003
 	

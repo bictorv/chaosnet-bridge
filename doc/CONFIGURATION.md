@@ -78,7 +78,7 @@ You can define links of two types: for whole subnets, and for individual hosts. 
 
 - `link` *LINKTYPE* `subnet` *%o* *ROUTEARGS*
 
-    configures a subnet (one octal byte) 
+    configures a subnet (one octal byte).
 - `link` *LINKTYPE* `host` *%o* *ROUTEARGS*
 
 	configures an individual host (octal 16-bit address). 
@@ -146,7 +146,7 @@ you can only have a CHUDP link to a host, not directly to a subnet;
 you may need an additional route definition for the subnet.
 (See the MX-11 [example config](EXAMPLES.md#example-mx-11).)
 
-Some link types can only be to hosts (CHUDP, TLS client) and some can only be to subnets (Ether).
+Some link types can only be to hosts (CHUDP) and some can only be to subnets (Ether).
 
 #### Chaos-over-IP for subnets
 
@@ -189,9 +189,9 @@ For increased redundancy, the dependence on a central hub can be removed. Two (o
 
 If the host name used in a `link tls` configuration has more than one IPv4/IPv6 address, they will be tried in a round-robin manner when connecting. This e.g. means that if/when `router.chaosnet.net` has the addresses of all the subnet servers for net 6, a client needs only use
 
-    link tls router.chaosnet.net host unknown myaddr NNNN
+    link tls router.chaosnet.net subnet 6
 
-(where *NNNN* is the client's Chaosnet address) and will be connected to the first of the subnet servers that is available (in case they are not all available).
+and will be connected to the first of the subnet servers that is available (in case they are not all available).
 
 ### Server configuration (hub servers)
 

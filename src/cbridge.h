@@ -332,6 +332,7 @@ int ch_11_puts(unsigned char *out, unsigned char *in);
 char *ch_opcode_name(int op);
 
 #if CHAOS_TLS
+int is_tls_myaddr(u_short addr);
 void close_tls_route(struct chroute *rt);
 #endif
 

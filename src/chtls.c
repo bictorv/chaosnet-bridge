@@ -46,6 +46,15 @@ static int tls_write_record(struct tls_dest *td, u_char *buf, int len);
 static void tls_wait_for_reconnect_signal(struct tls_dest *td);
 static int validate_crl_file();
 
+// Is this address one of my known TLS addrs?
+int is_tls_myaddr(u_short addr)
+{
+  for (int i = 0; i < tls_n_myaddrs; i++) {
+    if (tls_myaddrs[i] == addr)
+      return 1;
+  }
+  return 0;
+}
 // Find the tls_myaddrs matching the other address
 static u_short my_tls_myaddr(u_short other)
 {
@@ -170,7 +179,7 @@ parse_tls_config_line()
       fprintf(stderr,"tls: server, but no myaddr parameter - defaulting to %#o\n", my_default_addr());
       // default - see send_empty_sns below
       tls_myaddrs[tls_n_myaddrs++] = my_default_addr();
-    } else if (tls_debug) fprintf(stderr,"tls: no myaddr parameter, but not server\n");
+    } // else if (tls_debug) fprintf(stderr,"tls: no myaddr parameter, but not server\n");
   } else {
     for (int i = 0; i < tls_n_myaddrs; i++) {
       if (!is_mychaddr(tls_myaddrs[i])) {
