@@ -12,7 +12,7 @@ program in ITS.
 
 ### `STATUS`
 
-It also responds to the `STATUS` protocol (see AI Memo 628), using the
+It also responds to the `STATUS` protocol (see [AI Memo 628](https://chaosnet.net/amber.html#Status-1)), using the
 host name from the "myname" configuration parameter (defaults to the
 DNS name of the configured Chaosnet address (the "chaddr" parameter), or the
 "real" host name, up to first period).

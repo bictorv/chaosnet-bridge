@@ -24,15 +24,15 @@ Use max one of each of these. Collect all arguments on one command, rather than 
 
 Below, *%o* means an octal number, and square brackets [ ] are around optional parameters.
 
-- `myhost` *name*
-
-	set my local Chaosnet host name, for STATUS, to *name*, and if DNS is supported, look up *name* in DNS, and add all its addresses to the set of local Chaosnet addresses (as if done by `chaddr`). (*Note*: if you use non-standard DNS servers, put the `dns` configuration line (see below) before the `myhost` line.)
 - `chaddr` *%olist*
 
-    add the addresses in *%olist* (a space-separated list of octal values) to the local Chaosnet addresses.
+    add the addresses in *%olist* (a space-separated or comma-separated list of octal values) to the local Chaosnet addresses. Note the `myhost` option below, which may be easier to use. 
 - `myname` *name*
 
-	set my Chaosnet host name, max 32 bytes, for STATUS, similar to `myhost` but without setting addresses. (Can be used to override the name used for STATUS from the one given in `myhost`.)
+	set my Chaosnet host name, max 32 bytes, for [STATUS](CONTACTS.md#status), similar to `myhost` (below) but without setting addresses.
+- `myhost` *name*
+
+	set my local Chaosnet host name, for [STATUS](CONTACTS.md#status), to *name* (as if done by `myname`), and if DNS is supported, look up *name* in DNS, and add all its addresses to the set of local Chaosnet addresses (as if done by `chaddr`). *Note*: if you use non-standard DNS servers, put the `dns` configuration line (see below) before the `myhost` line. *Note also* that if you use private non-routed addresses, or other addresses not in the DNS, you need to add those using `chaddr`.
 - `chudp` *portnr* [`dynamic` \| `static` \| `ipv6` \| `debug` off/on ]
 
 	set my chudp portnr (default 42042). If `dynamic`, add new chudp links [dynamically](#dynamic-links-and-routes) when receiving pkts from unknown sources. With ipv6 option, listens to both v4 and v6 (enabled also by defining a chudp link where the host has an ipv6 addr). With debug on, prints some debug stuff. 

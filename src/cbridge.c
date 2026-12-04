@@ -338,6 +338,10 @@ myaddr_for_subnet_mask(u_short candidate, u_char *mask, int masksize)
 
 void add_mychaddr(u_short addr)
 {
+  if (!valid_chaos_host_address(addr)) {
+    fprintf(stderr,"%%%% %s: invalid Chaos address %#o, not adding it\n", __func__, addr);
+    return;
+  }
   if (!is_mychaddr(addr)) {
     if (nchaddr < NCHADDR)
       mychaddr[nchaddr++] = addr;
@@ -1959,25 +1963,20 @@ parse_config_line(char *line)
     return 0;			// Comment
   if (strcasecmp(tok, "chaddr") == 0) {
     u_short sval;
-    while (nchaddr < NCHADDR) {
-      tok = strtok(NULL," \t\r\n");
-      if (tok != NULL) {
-	if (sscanf(tok,"%ho",&sval) != 1) {
-	  fprintf(stderr,"chaddr: bad octal argument %s\n",tok);
-	  return -1;
-	} else if (!valid_chaos_host_address(sval)) {
-	  fprintf(stderr,"chaddr: bad address %#o (both net and host part must be non-zero)\n", sval);
-	  return -1;
-	} else if (verbose)
-	  printf("Adding local Chaos address %#o\n", sval);
-	mychaddr[nchaddr++] = sval;
-	if (nchaddr >= NCHADDR) {
-	  fprintf(stderr,"out of local chaos addresses, please increase NCHADDR from %d\n",
-		  NCHADDR);
-	  return -1;
-	}
+    char *cma;
+    tok = strtok(NULL," \t\r\n");
+    while (tok != NULL) {
+      if (sscanf(tok,"%ho",&sval) != 1) {
+	fprintf(stderr,"chaddr: bad octal argument %s\n",tok);
+	return -1;
+      } else if (verbose)
+	printf("Adding local Chaos address %#o\n", sval);
+      add_mychaddr(sval);
+      if ((cma = index(tok, ',')) != NULL) {
+	tok = cma+1;
+	continue;
       } else
-	break;
+	tok = strtok(NULL," \t\r\n");
     }
     return 0;
   }
@@ -1986,7 +1985,8 @@ parse_config_line(char *line)
 #if CHAOS_DNS
     u_short myaddrs[16];
     int naddrs = dns_addrs_of_name((u_char *)tok, (u_short *)&myaddrs, 16);
-    if (naddrs <= 0) {
+    // Don't warn if some other addresses were already added.
+    if (verbose || ((naddrs <= 0) && (nchaddr == 0))) {
       fprintf(stderr,"%%%% myhost: could not find Chaosnet addresses for '%s' (add them with \"chaddr\").\n", 
 	      tok);
     } else {
