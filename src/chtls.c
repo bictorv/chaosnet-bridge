@@ -165,11 +165,11 @@ parse_tls_config_line()
       return -1;
     }
   }
-  if ((tls_n_myaddrs == 0) && (mychaddr[0] != 0)) {
+  if ((tls_n_myaddrs == 0) && (my_default_addr() != 0)) {
     if (do_tls_server) {
-      fprintf(stderr,"tls: server, but no myaddr parameter - defaulting to %#o\n", mychaddr[0]);
+      fprintf(stderr,"tls: server, but no myaddr parameter - defaulting to %#o\n", my_default_addr());
       // default - see send_empty_sns below
-      tls_myaddrs[tls_n_myaddrs++] = mychaddr[0];
+      tls_myaddrs[tls_n_myaddrs++] = my_default_addr();
     } else if (tls_debug) fprintf(stderr,"tls: no myaddr parameter, but not server\n");
   } else {
     for (int i = 0; i < tls_n_myaddrs; i++) {

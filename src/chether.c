@@ -1180,7 +1180,7 @@ static u_short find_ether_chaos_address() {
     }
   }
   PTUNLOCKN(rttbl_lock,"rttbl_lock");
-  return (ech == 0 ? mychaddr[0] : ech);  // hmm, are defaults good?
+  return (ech == 0 ? my_default_addr() : ech);  // hmm, are defaults good?
 }
 #endif
 
@@ -1442,10 +1442,10 @@ ether_input(void *v)
 	    // If this link has a configured address, make sure the source is on that subnet,
 	    // or else our default address matches
 	    if ((chethdest[i].cheth_myaddr != 0 && ((chethdest[i].cheth_myaddr & 0xff00) != (srcaddr & 0xff00)))
-		|| ((mychaddr[0] & 0xff00) != (srcaddr & 0xff00))) {
+		|| ((my_default_addr() & 0xff00) != (srcaddr & 0xff00))) {
 	      // if (chether_debug || verbose)
 	      fprintf(stderr,"%%%% Ether: dropping pkt from %#o - bad subnet %#o (link %#o, default %#o)\n",
-		      srcaddr, srcaddr>>8, chethdest[i].cheth_myaddr >> 8, mychaddr[0]>>8);
+		      srcaddr, srcaddr>>8, chethdest[i].cheth_myaddr >> 8, my_default_addr()>>8);
 	      continue;
 	    }
 	  } else

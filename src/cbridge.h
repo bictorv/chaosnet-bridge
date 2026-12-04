@@ -301,6 +301,7 @@ extern struct chipdest chipdest[CHIPDEST_MAX];
 
 // ================ function declarations ================
 
+int my_default_addr(void);
 void send_chaos_pkt(u_char *pkt, int len);
 int is_mychaddr(u_short addr);
 int mychaddr_on_net(u_short addr);

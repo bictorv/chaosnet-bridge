@@ -1312,7 +1312,7 @@ send_first_pkt(struct conn *c, int opcode, connstate_t newstate, u_char *subnet_
   if (opcode == CHOP_BRD) {
     // Use default myaddr as candidate.
     struct chaos_header *ch = (struct chaos_header *)pkt;
-    c->conn_lhost = myaddr_for_subnet_mask(mychaddr[0], subnet_mask, ch_ackno(ch)*8);
+    c->conn_lhost = myaddr_for_subnet_mask(my_default_addr(), subnet_mask, ch_ackno(ch)*8);
     set_ch_srcaddr(ch, c->conn_lhost);
     if (ncp_debug) printf("NCP: BRD using my addr %#o (%#x)\n",
 			  c->conn_lhost, c->conn_lhost);

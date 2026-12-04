@@ -306,7 +306,7 @@ u_short find_my_closest_addr(u_short addr)
     return rt->rt_myaddr;
 
   // default
-  return mychaddr[0];
+  return my_default_addr();
 }
 
 // If the candidate (sender) address is not on a requested subnet,
@@ -359,6 +359,21 @@ int valid_chaos_host_address(u_short addr)
 int is_private_subnet(u_short subnet)
 {
   return private_subnet[subnet];
+}
+
+// Use this rather than mychaddr[0]
+int my_default_addr(void)
+{
+  static int mydef = 0;
+  if (mydef != 0)
+    return mydef;		// Optimize?
+  for (int i = 0; i < nchaddr; i++)
+    if (!is_private_subnet(mychaddr[i]>>8)) {
+      mydef = mychaddr[i];
+      return mydef;
+    }
+  mydef = mychaddr[0];		// In case there is only a private one
+  return mydef;
 }
 
 int valid_opcode(int opc)
@@ -856,7 +871,7 @@ forward_chaos_pkt_on_route(struct chroute *rt, u_char *data, int dlen)
   // Find proper mychaddr entry if none given
   if (rt->rt_myaddr <= 0) {
     // Should not happen, add_to_routing_table now tries to fill it in.
-    tr->ch_hw_srcaddr = tr->ch_hw_destaddr > 0 ? htons(mychaddr_on_net(ntohs(tr->ch_hw_destaddr))) : htons(mychaddr[0]);
+    tr->ch_hw_srcaddr = tr->ch_hw_destaddr > 0 ? htons(mychaddr_on_net(ntohs(tr->ch_hw_destaddr))) : htons(my_default_addr());
   } else
     tr->ch_hw_srcaddr = htons(rt->rt_myaddr);
 
@@ -1160,7 +1175,7 @@ void send_rut_pkt(struct chroute *rt, u_char *pkt, int c)
     mya = mychaddr_on_net(ch_destaddr(cha));
 
   // Update source address
-  set_ch_srcaddr(cha, (mya == 0 ? mychaddr[0] : mya));
+  set_ch_srcaddr(cha, (mya == 0 ? my_default_addr() : mya));
 
   if (rt->rt_link == LINK_NOLINK) {
     if (debug) fprintf(stderr,"%%%% Not sending RUT on %s link to %#o\n",
@@ -1262,7 +1277,7 @@ void send_chaos_pkt(u_char *pkt, int len)
 
   // Update source address, perhaps	  
   if (ch_srcaddr(cha) == 0)
-    set_ch_srcaddr(cha, (rt->rt_myaddr == 0 ? mychaddr[0] : rt->rt_myaddr));
+    set_ch_srcaddr(cha, (rt->rt_myaddr == 0 ? my_default_addr() : rt->rt_myaddr));
 
   if (RT_DOWNP(rt)) {
     // @@@@ This should be handled differently. Let the route be NOPATH and update it when the link to the bridge comes up.
@@ -1784,6 +1799,31 @@ parse_link_config()
   if (parse_link_args(rt, addr) < 0)
     return -1;
 
+  // Sanity check
+  if ((rt->rt_myaddr != 0) && (rt->rt_dest != 0) && ((rt->rt_myaddr & 0xff00) != (rt->rt_dest & 0xff00))) {
+    fprintf(stderr,"Error: link destination %s %#o not on same subnet as myaddr addr %#o\n",
+	    subnetp ? "subnet" : "host", rt->rt_dest, rt->rt_myaddr);
+    return -1;
+  }
+  // Find a good default for myaddr
+  if (rt->rt_myaddr == 0) {
+    if (rt->rt_dest != 0) {
+      u_short ma = mychaddr_on_net(rt->rt_dest);
+      if (ma == 0) {
+	fprintf(stderr,"Error: no \"myaddr\" given for link, and can not find my address on subnet %o\n"
+		" for \"link %s ...\"\n", rt->rt_dest>>8, rt_linkname(rt->rt_link));
+	return -1;
+      } else {
+	if (verbose) printf("Setting \"myaddr\" for \"link %s ...\" to %#o\n", rt_linkname(rt->rt_link), ma);
+	rt->rt_myaddr = ma;
+      }
+    } else {
+      fprintf(stderr,"%%%% Warning: no \"myaddr\" given and no \"%s\", so can't find a default!\n",
+	      subnetp ? "subnet" : "host");
+      fprintf(stderr," for \"link %s ...\"\n", rt_linkname(rt->rt_link));
+    }
+  }
+
   if (rt->rt_link == LINK_CHUDP) {
     chudpdest[chudpdest_len - 1].chu_addr = addr;
     if (subnetp) {
@@ -1986,7 +2026,7 @@ parse_config_line(char *line)
     u_short myaddrs[16];
     int naddrs = dns_addrs_of_name((u_char *)tok, (u_short *)&myaddrs, 16);
     // Don't warn if some other addresses were already added.
-    if (verbose || ((naddrs <= 0) && (nchaddr == 0))) {
+    if ((naddrs <= 0) && (verbose || (nchaddr == 0))) {
       fprintf(stderr,"%%%% myhost: could not find Chaosnet addresses for '%s' (add them with \"chaddr\").\n", 
 	      tok);
     } else {
@@ -2292,7 +2332,7 @@ main(int argc, char *argv[])
 
   // Check config, validate settings
   if (mychaddr[0] == 0) {
-    fprintf(stderr,"Configuration error: no Chaos address known, use global \"chaddr\" or \"myaddr\" link param to set one.\n");
+    fprintf(stderr,"Configuration error: no Chaos address known, use global \"myhost\" or \"chaddr\", or \"myaddr\" link param to set one.\n");
     exit(1);
   }
   // validate that all myaddr have a link
@@ -2305,10 +2345,11 @@ main(int argc, char *argv[])
   // check if myname should/can be initialized
   if (myname[0] == '\0') {
     u_char mylongname[256];
+    u_short da = my_default_addr();
     int nlen;
     // look up my address
-    if (debug) fprintf(stderr,"Validating address %#o\n", mychaddr[0]);
-    if ((nlen = dns_name_of_addr(mychaddr[0], mylongname, sizeof(mylongname))) > 0) {
+    if (debug) fprintf(stderr,"Validating address %#o\n", da);
+    if ((nlen = dns_name_of_addr(da, mylongname, sizeof(mylongname))) > 0) {
       if (debug) fprintf(stderr," found name %s\n", mylongname);
       validate_mychaddrs_dns(mylongname);
 
@@ -2320,9 +2361,9 @@ main(int argc, char *argv[])
       strncpy(myname, (char *)mylongname, sizeof(myname));
     } else if (nlen < -1) {
       fprintf(stderr,"%%%% DNS config problem: failure when looking up main address %#o in DNS\n"
-	      "%%%% - please check your DNS server settings.\n", mychaddr[0]);
+	      "%%%% - please check your DNS server settings.\n", da);
     } else {
-      fprintf(stderr,"%%%% DNS config problem: can't find main address %#o in DNS\n", mychaddr[0]);
+      fprintf(stderr,"%%%% DNS config problem: can't find main address %#o in DNS\n", da);
     }
   }
 #endif
@@ -2380,11 +2421,12 @@ main(int argc, char *argv[])
       if ((rttbl_host[i].rt_link != LINK_NOLINK) && (rttbl_host[i].rt_link != LINK_TLS)) {
 	if (rttbl_net[rttbl_host[i].rt_dest >> 8].rt_link == LINK_NOLINK) {
 	  int sn = rttbl_host[i].rt_dest >> 8;
-	  fprintf(stderr,"Warning: you have a host %s link to %#o but no subnet route declared\n"
-		  " Consider adding a \"route subnet %o bridge %o\" statement (after all link statements),\n"
-		  " so the rest of the network gets to know about net %#o?\n",
-		  rt_linkname(rttbl_host[i].rt_link), rttbl_host[i].rt_dest,
-		  sn, rttbl_host[i].rt_dest, sn);
+	  if (!is_private_subnet(sn)) // Never add routes to private subnets
+	    fprintf(stderr,"Warning: you have a host %s link to %#o but no subnet route declared\n"
+		    " Consider adding a \"route subnet %o bridge %o\" statement (after all link statements),\n"
+		    " so the rest of the network gets to know about net %#o?\n",
+		    rt_linkname(rttbl_host[i].rt_link), rttbl_host[i].rt_dest,
+		    sn, rttbl_host[i].rt_dest, sn);
 	}
       }
     }
