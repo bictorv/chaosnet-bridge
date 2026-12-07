@@ -2006,7 +2006,7 @@ parse_config_line(char *line)
     return 0;
   if (tok[0] == '#' || tok[0] == ';')
     return 0;			// Comment
-  if ((strcasecmp(tok, "chaddr") == 0) || (strcasecmp(tok,"myaddr"))) {
+  if ((strcasecmp(tok, "chaddr") == 0) || (strcasecmp(tok,"myaddr") == 0)) {
     char cmdtok[10];
     strncpy(cmdtok, tok, sizeof(cmdtok));
     u_short sval;
