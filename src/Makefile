@@ -26,7 +26,7 @@ endif
 # For OpenBSD, do "pkg_add libbind"
 ifeq ($(OS_NAME), OpenBSD)
 CFLAGS = -I/usr/local/include/bind -g
-LDFLAGS = -L/usr/local/lib/libbind
+LDFLAGS = -L/usr/local/lib/libbind -Wl,-rpath,/usr/local/lib/libbind
 LIBRESOLV = -lbind
 endif
 

@@ -1,13 +1,13 @@
 all:	cbridge tools
 
 cbridge:	.FORCE
-	make -C src
+	${MAKE} -C src
 
 tools:	.FORCE
-	make -C tools
+	${MAKE} -C tools
 
 clean:	.FORCE
-	make -C src clean
-	make -C tools clean
+	${MAKE} -C src clean
+	${MAKE} -C tools clean
 
 .FORCE:
