@@ -146,6 +146,8 @@ int tlsdest_len = 0;
 int parse_tls_config_line(void);
 #endif // CHAOS_TLS
 
+static int init_myname_and_addr(void);
+
 int parse_chudp_config_line(void);
 int parse_usockets_config(void);
 
@@ -2004,13 +2006,15 @@ parse_config_line(char *line)
     return 0;
   if (tok[0] == '#' || tok[0] == ';')
     return 0;			// Comment
-  if (strcasecmp(tok, "chaddr") == 0) {
+  if ((strcasecmp(tok, "chaddr") == 0) || (strcasecmp(tok,"myaddr"))) {
+    char cmdtok[10];
+    strncpy(cmdtok, tok, sizeof(cmdtok));
     u_short sval;
     char *cma;
     tok = strtok(NULL," \t\r\n");
     while (tok != NULL) {
       if (sscanf(tok,"%ho",&sval) != 1) {
-	fprintf(stderr,"chaddr: bad octal argument %s\n",tok);
+	fprintf(stderr,"%s: bad octal argument %s\n", cmdtok, tok);
 	return -1;
       } else if (verbose)
 	printf("Adding local Chaos address %#o\n", sval);
@@ -2098,9 +2102,11 @@ parse_config_line(char *line)
     return parse_ncp_config_line();
   }
   else if (strcasecmp(tok, "route") == 0) {
+    init_myname_and_addr();	// Make sure we have myaddr ready
     return parse_route_config();
   }
   else if (strcasecmp(tok, "link") == 0) {
+    init_myname_and_addr();	// Make sure we have myaddr ready
     return parse_link_config();
   }
   else if (strcasecmp(tok, "private") == 0) {
@@ -2169,11 +2175,11 @@ validate_mychaddrs_links(void)
 // Validate that all addresses in mychaddr (declared by "myaddr" params and "chaddr" config)
 // indeed belong to the Chaos DNS host "mylongname".
 static void
-validate_mychaddrs_dns(u_char *mylongname)
+validate_mychaddrs_dns(char *mylongname)
 {
   int i, j;
   u_short myaddrs[16];
-  int naddrs = dns_addrs_of_name(mylongname, (u_short *)&myaddrs, 16);
+  int naddrs = dns_addrs_of_name((u_char *)mylongname, (u_short *)&myaddrs, 16);
   if (naddrs < -1)
     fprintf(stderr,"%%%% DNS config problem: failure when finding Chaos addresses of your host name %s\n"
 	    "%%%% - please check your DNS server settings?\n", mylongname);
@@ -2197,6 +2203,98 @@ validate_mychaddrs_dns(u_char *mylongname)
   }
 }
 #endif
+
+static void
+prettify_myname(char *name)
+{
+  char *c = index(name,'.');  /* only use unqualified part */
+  if (c)
+    *c = '\0';
+  // Hack hack
+  int l = strlen(name);
+  if (l > 2) {
+    // check long host names for short alpha prefixes,
+    // and upcase them (e.g. "mx12" => "MX12")
+    int d,i;
+    for (d = 0; d < l && isalpha(name[d]); d++); // How many initial alphas?
+    if (d < 2) {
+      for (i = 0; i < d; i++)	// Upcase them
+	name[i] = toupper(name[i]);
+    } else {
+      // prettify lowercase unix-style name with more alphas at start
+      // e.g. "chaos" => "Chaos"
+      *name = toupper(*name);
+    }
+  } else {
+    // short host name, upcase it (e.g. "up" => "UP")
+    for (l = 0; name[l] != '\0'; l++)
+      name[l] = toupper(name[l]);
+  }
+}
+
+// Call this before parsing link/route statements, where myaddrs are important
+static int 
+init_myname_and_addr(void) 
+{
+  // check if myname should/can be initialized
+  if (myname[0] == '\0') {
+    // If we have a default addr, look up the name in Chaosnet DNS.
+    // If no default addr, try looking up the "real" hostname in Chaosnet DNS (and use its addresses).
+    // If no Chaosnet DNS, use the "real" hostname for name.
+    char mylongname[256];
+    // First check "real" hostname in anycase.
+    if (gethostname(mylongname, sizeof(mylongname)) < 0)
+      mylongname[0] = '\0';
+#if CHAOS_DNS
+    u_short daddrs[16], da = my_default_addr();
+    int nlen, naddr;
+    if (da == 0) {
+      if ((naddr = dns_addrs_of_name((u_char *)mylongname, (u_short *)&daddrs, sizeof(daddrs)/sizeof(u_short))) > 0) {
+	if (debug) fprintf(stderr,"Found %d addresses of '%s' on Chaosnet.\n", naddr, mylongname);
+	for (int i = 0; i < naddr; i++) {
+	  if (verbose)
+	    printf("Adding local Chaos address %#o\n", daddrs[i]);
+	  add_mychaddr(daddrs[i]);
+	}
+      } else if (naddr < -1) {
+	fprintf(stderr,"%%%% DNS config problem: failure when looking up host name %s in DNS\n"
+		"%%%% - please check your DNS server settings.\n", mylongname);
+      } else {
+	// This is bad.
+	fprintf(stderr,"%%%% Can't find a default Chaosnet address\n");
+	return -1;
+      }
+    } else {
+      // We have an address, look up the name for it
+      char dns_name[256];
+      if ((nlen = dns_name_of_addr(da, (u_char *)dns_name, sizeof(dns_name))) > 0) {
+	if (debug) fprintf(stderr,"Found name %s for default address %#o\n", dns_name, da);
+	strncpy(mylongname, dns_name, sizeof(mylongname));
+
+      } else if (nlen < -1) {
+	fprintf(stderr,"%%%% DNS config problem: failure when looking up main address %#o in DNS\n"
+		"%%%% - please check your DNS server settings.\n", da);
+      } else {
+	fprintf(stderr,"%%%% DNS config problem: can't find main address %#o in DNS\n", da);
+      }
+    }
+#endif
+    if (mylongname[0] == '\0') {
+      fprintf(stderr,"%%%% Can't find my name, using ugly default.\n");
+      // make it ugly
+      strcpy(myname,"UNKNOWN");
+    } else {
+      // We now have a name in mylongname (and perhaps added its addresses)
+      // Validate the addrs of mylongname with any "myaddr" parameters.
+      validate_mychaddrs_dns(mylongname);
+      // Prettify the name
+      prettify_myname(mylongname);
+      // and use it
+      strncpy(myname, mylongname, sizeof(myname));
+    }
+  } // else we're happy with what the user configured - e.g. if you specify myname you need to specify chaddr
+  return 0;
+}
 
 // **** Main program
 
@@ -2349,64 +2447,7 @@ main(int argc, char *argv[])
 #if CHAOS_DNS
   // after config, can init DNS
   init_chaos_dns(do_dns_forwarding);
-
-  // check if myname should/can be initialized
-  if (myname[0] == '\0') {
-    u_char mylongname[256];
-    u_short da = my_default_addr();
-    int nlen;
-    // look up my address
-    if (debug) fprintf(stderr,"Validating address %#o\n", da);
-    if ((nlen = dns_name_of_addr(da, mylongname, sizeof(mylongname))) > 0) {
-      if (debug) fprintf(stderr," found name %s\n", mylongname);
-      validate_mychaddrs_dns(mylongname);
-
-      // use first part only
-      char *c = index((char *)mylongname, '.');
-      if (c) *c = '\0';
-      // prettify in case lower
-      mylongname[0] = toupper(mylongname[0]);
-      strncpy(myname, (char *)mylongname, sizeof(myname));
-    } else if (nlen < -1) {
-      fprintf(stderr,"%%%% DNS config problem: failure when looking up main address %#o in DNS\n"
-	      "%%%% - please check your DNS server settings.\n", da);
-    } else {
-      fprintf(stderr,"%%%% DNS config problem: can't find main address %#o in DNS\n", da);
-    }
-  }
 #endif
-
-  // check if myname need be initialized
-  if (myname[0] == '\0') {
-    if (gethostname(myname, sizeof(myname)) < 0) {
-      perror("gethostname");
-      // make it ugly
-      strcpy(myname,"UNKNOWN");
-    } else {
-      char *c = index(myname,'.');  /* only use unqualified part */
-      if (c)
-	*c = '\0';
-      // Hack hack
-      int l = strlen(myname);
-      if (l > 2) {
-	// check long host names for short alpha prefixes,
-	// and upcase them (e.g. "mx12" => "MX12")
-	int d,i;
-	for (d = 0; d < l && isalpha(myname[d]); d++);
-	if (d < 2) {
-	  for (i = 0; i < d; i++)
-	    myname[i] = toupper(myname[i]);
-	} else
-	  // long name with more alphas at start
-	  // e.g. "pegasus" => "Pegasus"
-	  *myname = toupper(*myname);	/* and prettify lowercase unix-style name */
-      } else {
-	// short host name, upcase it (e.g. "up" => "UP")
-	for (l = 0; myname[l] != '\0'; l++)
-	  myname[l] = toupper(myname[l]);
-      }
-    }
-  }
 
   if (strlen(myname) > 32) {
     // I wonder if this ever will happen.

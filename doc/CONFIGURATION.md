@@ -29,7 +29,7 @@ Below, *%o* means an octal number, and square brackets [ ] are around optional p
     add the addresses in *%olist* (a space-separated or comma-separated list of octal values) to the local Chaosnet addresses. Note the `myhost` option below, which may be easier to use. 
 - `myname` *name*
 
-	set my Chaosnet host name, max 32 bytes, for [STATUS](CONTACTS.md#status), similar to `myhost` (below) but without setting addresses.
+	set my Chaosnet host name, max 32 bytes, for [STATUS](CONTACTS.md#status), similar to `myhost` (below) but without setting addresses. *Note*: if you set the name by using `myname`, you should make sure to also set its address(es) e.g. using `chaddr`. 
 - `myhost` *name*
 
 	set my local Chaosnet host name, for [STATUS](CONTACTS.md#status), to *name* (as if done by `myname`), and if DNS is supported, look up *name* in DNS, and add all its addresses to the set of local Chaosnet addresses (as if done by `chaddr`). *Note*: if you use non-standard DNS servers, put the `dns` configuration line (see below) before the `myhost` line. *Note also* that if you use private non-routed addresses, or other addresses not in the DNS, you need to add those using `chaddr`.
