@@ -2340,7 +2340,7 @@ check_host_routes(void)
 	    if (!is_private_subnet(sn)) { // Never add routes to private subnets
 	      // We have a host link on some subnet we don't have a subnet route/link to. Note that.
 	      hlinknets[sn].linkt = rttbl_host[i].rt_link;
-	      hlinknets[sn].braddr = rttbl_host[i].rt_braddr;
+	      hlinknets[sn].braddr = rttbl_host[i].rt_dest;
 	      hlinknets[sn].nlinks++;
 	    }
 	  }
