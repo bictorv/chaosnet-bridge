@@ -4,12 +4,14 @@ Some examples of configurations.
 
 ## Example: quick start
 
-To get started quickly with cbridge on a private Chaosnet (e.g. on a PiDP) and one or more local systems:
+To get started quickly with cbridge on a private Chaosnet (e.g. on a PiDP) and one or more local systems (see also [below](#example-pidp-10-with-extension)):
 
     ; Set up my local addresses
 	chaddr 177001
 	; and my name
 	myname MyHost
+	; Here is my private hosts list
+	private hosts /opt/pidp10/bin/chaos-hosts
 	; Listen to Chaos-over-UDP on the standard port
 	chudp 42042
 	; Set up the chaos-over-udp link to the local system

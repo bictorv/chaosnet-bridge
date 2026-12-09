@@ -74,22 +74,25 @@ If `myhost` and `myname` are not used, and DNS is supported, the main/first/defa
 
 
 ### LINKDEF:
-You can define links of two types: for whole subnets, and for individual hosts. Here, *LINKTYPE* is one of several possible link types, see [below](#linktype).
+You can define links of two types: for whole subnets, and for individual hosts. Here, *LINKARG* is one of several possible link types with arguments, see [below](#linkarg).
 
-- `link` *LINKTYPE* `subnet` *%o* *ROUTEARGS*
+- `link` *LINKARG* `subnet` *%o* *ROUTEARGS*
 
     configures a subnet (one octal byte).
-- `link` *LINKTYPE* `host` *%o* *ROUTEARGS*
+- `link` *LINKARG* `host` *%o* *ROUTEARGS*
 
 	configures an individual host (octal 16-bit address). 
 	For TLS links **only**, the address can be the string `unknown` (but only if cbridge is configured to use DNS). 
 	In this case, the address is discovered dynamically from the DNS addresses of the server CN, which is found in its TLS certificate. 
 	This is mainly useful when the server might occasionally change addresses or have more than one address, like the central hub for [the Global Chaosnet](https://chaosnet.net/global).
 	For `unknown` to work, the server must have an address on a subnet which matches the `myaddr` link parameter (or the `chaddr` global parameter).
+	
+	Using "`link tls subnet` *%o* *server*" is (essentially) equivalent to "`link tls host` *server* `host unknown`", 
+	IF the *server* has an address on subnet *%o* (and the client also does). The `subnet` variant is easier to write (and understand, I think).
 
 ### ROUTEDEF:
 
-You can define routes, separately from links. This is very rarely needed. All route defs should be **after** all link defs.
+You can define routes, separately from links. This is very rarely needed. All route defs should be **after** all link defs, so their arguments can be validated against the links.
 
 - `route host` *%o1* `bridge` *%o2* *ROUTEARGS*
 
@@ -116,10 +119,10 @@ Link and route defs take optional arguments.
 
 - `link` *LINKTYPE*
 
-  Sets the link type of the route (see below). This is useful when the bridge of the route might not always be connected/available.
+  Sets the link type of the route: `ether`, `unix`, `chudp`, `tls`, or `chip` (see below). This is useful when the bridge of the route might not always be connected/available.
   If unspecified, the link type is taken from the currently available link to the bridge (e.g. when used in a `route` definition), or is left as "no link" (making it useless).
 
-### LINKTYPE:
+### LINKARG:
 
 For links, you need to specify what link layer implementation is used for it.
 
@@ -142,9 +145,8 @@ For links, you need to specify what link layer implementation is used for it.
 	this is a Chaos-over-IP link to *addr* (IPv4, IPv6, or hostname). See below about subnet links. Default cost: `asynch`. 
 
 Note that while links implicitly define a (static) route to the subnet/host,
-you can only have a CHUDP link to a host, not directly to a subnet;
-you may need an additional route definition for the subnet.
-(See the MX-11 [example config](EXAMPLES.md#example-mx-11).)
+you can only have a CHUDP link to a host (not directly to a subnet);
+in rare cases you may need an additional `route` definition for the subnet.
 
 Some link types can only be to hosts (CHUDP) and some can only be to subnets (Ether).
 
@@ -177,6 +179,14 @@ Dynamic routes are also defined automatically by incoming TLS
 connections (to the server) and when using `dynamic` chudp/chip,
 unless there is an existing static route.
 
+A dynamic route is also defined automatically when:
+
+1. you have more than one Chaos address 
+1. you have `host` links to more than one host on the same subnet (excepting TLS links)
+1. there is not already a `subnet` link to that subnet
+
+This type of dynamic link comes with a high inital `cost`, so that in case some other host (typically one of the `host` links) has a "real" subnet link (e.g. by means of Ether, IP, or TLS), the dynamic link gets subsumed by the "real" route advertisement.
+
 ## Using a TLS "hub" network
 
 Until August 2025, the Global Chaosnet used a central hub for subnet 6, which ties together all the other subnets. 
@@ -193,19 +203,15 @@ If the host name used in a `link tls` configuration has more than one IPv4/IPv6 
 
 and will be connected to the first of the subnet servers that is available (in case they are not all available).
 
-### Server configuration (hub servers)
+### Hub server configuration
+[*This gets quite hairy, but luckily applies only to very few servers. Ask me for advice.*]
 
-For servers with **only incoming** TLS links for the particular subnet, and have "secondary" servers for the subnet (see "Other servers" below), the route to the "next" subnet server needs to be configured manually using e.g.
+For redundant hub servers as described [above](#using-a-tls-hub-network), the route to the "next" subnet server needs to be configured manually using e.g.
 
     route subnet 6 bridge NNNN link tls
 
-(where *NNNN* is the Chaosnet address of the "next" subnet server). Note that `link tls` is necessary for the route to be used also before/when the TLS link to *NNNN* is not up (yet). Note also that if the server is the only TLS server for a subnet, no such manual `route` configuration is necessary or desired.
-
-**Other servers**, with active/client TLS links to its "next" server, e.g. with
-
-    link tls next.chaosnet.net host MMMM myaddr NNNN
-
-will dynamically/automatically configure their routes when (a) the TLS connection is up, and (b) the other server sends routing info about the net.
+(where *NNNN* is the Chaosnet address of the "next" subnet server). Note that `link tls` is necessary for the route to be used also before/when the TLS link to *NNNN* is not up (yet). 
+Note also that if the server is the only TLS server for a subnet, **no** such manual `route` configuration is necessary or desired.
 
 ### If you find this confusing
-Please let me know so I can explain better! :-)
+It is. Please let me know so I can explain better! :-)

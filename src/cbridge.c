@@ -105,6 +105,11 @@ struct chroute rttbl_net[256];
 struct chroute rttbl_host[RTTBL_HOST_MAX];
 int rttbl_host_len = 0;
 
+// Cost for subnet routes discovered by >1 host links
+#define RTCOST_HOST_SUBNET (RTCOST_HIGH/4+1)
+// Age limit when to look into updating such routes.
+#define RTCOST_HOST_SUBNET_LIMIT (RTCOST_HIGH/2)
+
 // array indexed first by net, then by host. Second level dynamically allocated.
 struct hostat *hosttab[256];
 pthread_mutex_t hosttab_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -508,27 +513,21 @@ print_routing_table()
 struct chroute *
 add_to_routing_table(u_short dest, u_short braddr, u_short myaddr, int type, int link, int cost)
 {
+  // make a routing entry for host dest through braddr using myaddr, route type, link type, cost
   // !!!! call this with rttbl_lock already locked
   struct chroute *r = NULL;
-  // make a routing entry for host dest through braddr using myaddr, route type, link type, cost
   // @@@@ perhaps validate data?
   if (rttbl_host_len < RTTBL_HOST_MAX) {
     rttbl_host[rttbl_host_len].rt_dest = dest;
     rttbl_host[rttbl_host_len].rt_braddr = braddr;  /* direct, not through a bridge */
     // find a "myaddr" entry for the subnet of the bridge
     if ((myaddr == 0) && (braddr != 0)) {
-      int i;
-      for (i = 0; i < nchaddr; i++) {
-	if ((mychaddr[i] & 0xff00) == (braddr & 0xff00)) {
-	  myaddr = mychaddr[i];
-	  if (verbose) fprintf(stderr,"%%%% Fill in myaddr %#o for new route to %#o via %#o (%s)\n",
-			       myaddr, dest, braddr, rt_linkname(link));
-	  break;
-	}
+      myaddr = mychaddr_on_net(braddr);
+      if (myaddr == 0) {
+	myaddr = my_default_addr();
+	fprintf(stderr,"%%%% Don't know my address for net %#o when adding route to %#o via %#o (%s) - using default %#o\n",
+		(braddr & 0xff00)>>8, dest, braddr, rt_linkname(link), myaddr);
       }
-      if (myaddr == 0)
-	fprintf(stderr,"%%%% Don't know my address for net %#o when adding route to %#o via %#o (%s)\n",
-		(braddr & 0xff00)>>8, dest, braddr, rt_linkname(link));
     }
     rttbl_host[rttbl_host_len].rt_myaddr = myaddr;  /* if 0, the main address is used */
     rttbl_host[rttbl_host_len].rt_type = type;
@@ -543,6 +542,21 @@ add_to_routing_table(u_short dest, u_short braddr, u_short myaddr, int type, int
 	    rt_linkname(link), dest);
   return r;
 }
+static void 
+add_to_subnet_routing_table(u_short sn, u_short braddr, rttype_t type, linktype_t link, u_short cost) 
+{
+  PTLOCKN(rttbl_lock,"rttbl_lock");
+  rttbl_net[sn].rt_myaddr = mychaddr_on_net(braddr);
+  rttbl_net[sn].rt_type = type;
+  rttbl_net[sn].rt_cost = cost;
+  rttbl_net[sn].rt_link = link;
+  rttbl_net[sn].rt_braddr = braddr;
+  // Note it's a subnet route
+  rttbl_net[sn].rt_dest = braddr & 0xff00;
+  rttbl_net[sn].rt_cost_updated = time(NULL);
+  PTUNLOCKN(rttbl_lock,"rttbl_lock");
+}
+
 
 void *
 reparse_link_host_names_thread(void *v)
@@ -634,16 +648,8 @@ peek_routing(u_char *pkt, int pklen, int cost, u_short linktype)
 	  if (verbose) fprintf(stderr," Updating age for route to %#o type %d cost %d via %#o\n",
 			       rsub, RT_DYNAMIC, rttbl_net[rsub].rt_cost, src);
 	rttbl_updated = 1;
-	PTLOCKN(rttbl_lock,"rttbl_lock");
-	rttbl_net[rsub].rt_type = RT_DYNAMIC; // type;
-	rttbl_net[rsub].rt_cost = (rcost + cost);  /* add the cost to go to that bridge */
-	rttbl_net[rsub].rt_link = linktype;
-	// Note the bridge: the sender of the RUT pkt
-	rttbl_net[rsub].rt_braddr = src;
-	// Note it's a subnet route
-	rttbl_net[rsub].rt_dest = src & 0xff00;
-	rttbl_net[rsub].rt_cost_updated = time(NULL);
-	PTUNLOCKN(rttbl_lock,"rttbl_lock");
+	// add the cost to go to that bridge. The bridge is the sender of the RUT pkt.
+	add_to_subnet_routing_table(rsub, src, RT_DYNAMIC, linktype, rcost+cost);
       }
       else if (debug) {
 	fprintf(stderr," not updating net %#o (cost %d): have type %s, cost %d\n",
@@ -673,10 +679,23 @@ update_route_costs()
       if (costinc > 0) {
 	if (debug) fprintf(stderr,"RUT to %d, cost %d => %d\n",i,
 			   rttbl_net[i].rt_cost, rttbl_net[i].rt_cost+costinc);
-	if ((rttbl_net[i].rt_cost + costinc) > RTCOST_HIGH)
-	  rttbl_net[i].rt_cost = RTCOST_HIGH;
-	else
-	  rttbl_net[i].rt_cost += costinc;
+	if (((rttbl_net[i].rt_cost + costinc) > RTCOST_HOST_SUBNET_LIMIT) &&
+	    (rttbl_net[i].rt_braddr == rttbl_net[i].rt_myaddr)) {
+	  // Check if this is a hostlink-based subnet for which we added a dynamic route.
+	  // @@@@ Note: this not the Right Way, since the route may be overwritten by a Real Hub.
+	  // But if it was, we are not the Right Hub anyway, so if it times out it's OK?
+	  // But it also might get overwritten by another host sending back our routing data?
+	  if (verbose)
+	    fprintf(stderr,"Updating cost of hostlink-based route to subnet %#o\n", i);
+	  // Set a high cost, so it's overwritten by "normal" costs from RUT packets.
+	  rttbl_net[i].rt_cost = RTCOST_HOST_SUBNET; // Reset cost
+	  // Update time here, since this entry will probably never receive a RUT pkt.
+	  rttbl_net[i].rt_cost_updated = time(NULL);
+	} 
+	else if ((rttbl_net[i].rt_cost + costinc) > RTCOST_HIGH) {
+	  rttbl_net[i].rt_cost = RTCOST_HIGH; // Max out
+	} else
+	  rttbl_net[i].rt_cost += costinc; // Normal ageing
       }
     }
   }
@@ -2296,6 +2315,71 @@ init_myname_and_addr(void)
   return 0;
 }
 
+static void
+check_host_routes(void) 
+{
+  if (nchaddr > 1) {
+    // Only do this if we have more than one Chaos address, which indicates we are connected to more than one subnet,
+    // with subnet link or a host link to another subnet, or that we might get a dynamic link.
+
+    // Ad-hoc data structure for info about host links
+    struct {
+      linktype_t linkt;
+      u_char nlinks;
+      u_short braddr;
+    } hlinknets[256];
+    memset(hlinknets,0,sizeof(hlinknets));
+
+    PTLOCKN(rttbl_lock,"rttbl_lock");
+    // First find subnets we have more than one host link to (and no subnet route)
+    for (int i = 0; i < rttbl_host_len; i++) {
+      if (rttbl_host[i].rt_link != LINK_NOLINK) {
+	int sn = rttbl_host[i].rt_dest >> 8;
+	if (rttbl_host[i].rt_link != LINK_TLS) {
+	  if (rttbl_net[sn].rt_link == LINK_NOLINK) {
+	    if (!is_private_subnet(sn)) { // Never add routes to private subnets
+	      // We have a host link on some subnet we don't have a subnet route/link to. Note that.
+	      hlinknets[sn].linkt = rttbl_host[i].rt_link;
+	      hlinknets[sn].braddr = rttbl_host[i].rt_braddr;
+	      hlinknets[sn].nlinks++;
+	    }
+	  }
+	} else {			// TLS link, don't guess it's a subnet
+	  hlinknets[sn].nlinks = 0;
+	}
+      }
+    }
+    PTUNLOCKN(rttbl_lock,"rttbl_lock");
+
+    // Now check if for some subnet, we have more than one host link.
+    // That might indicate we are the main hub for a subnet (built by host links).
+    // If so, add a dynamic route with high cost (so if one of the other hosts really are the hub, they are used).
+    for (int sn = 0; sn < 256; sn++) {
+      if (hlinknets[sn].nlinks > 1) {
+	// add a dynamic route with the same link type and high cost
+	u_short ma = mychaddr_on_net(sn<<8); // Get my addr on that subnet
+	if (ma == 0)			     // There must be one?
+	  fprintf(stderr,"%%%% Can't find my addr on subnet %#o\n", sn);
+	else {
+	  if (verbose) fprintf(stderr,"Adding dynamic subnet link for subnet %#o due to %d host links\n",
+			       sn, hlinknets[sn].nlinks);
+	  // Set a high cost, so it's overwritten by "normal" costs from RUT packets.
+	  add_to_subnet_routing_table(sn, ma, RT_DYNAMIC, hlinknets[sn].linkt, RTCOST_HOST_SUBNET);
+	}
+      } else if (hlinknets[sn].nlinks == 1) {
+	fprintf(stderr,"Warning: you have a host %s link for a host on subnet %#o but no subnet route declared.\n"
+		" Consider adding a \"route subnet %o bridge %o\" statement (after all link statements),\n"
+		" so the rest of the network gets to know about net %#o.\n"
+		" If you expect host %#o to send routing information about subnet %o,\n"
+		" you need NOT add such a \"route\" statement, however.\n",
+		rt_linkname(hlinknets[sn].linkt),
+		sn, sn, hlinknets[sn].braddr, sn, hlinknets[sn].braddr, sn);
+      }
+    }
+  }
+}
+
+
 // **** Main program
 
 // Print stats on SIGINFO/SIGUSR1
@@ -2462,24 +2546,7 @@ main(int argc, char *argv[])
 #endif
 
   // Check if routes might need some help
-  if (nchaddr > 1) {
-    // Only do this if we have more than one Chaos address, which indicates we are connected to more than one subnet,
-    // with subnet link or a host link to another subnet, or that we might get a dynamic link.
-    int i;
-    for (i = 0; i < rttbl_host_len; i++) {
-      if ((rttbl_host[i].rt_link != LINK_NOLINK) && (rttbl_host[i].rt_link != LINK_TLS)) {
-	if (rttbl_net[rttbl_host[i].rt_dest >> 8].rt_link == LINK_NOLINK) {
-	  int sn = rttbl_host[i].rt_dest >> 8;
-	  if (!is_private_subnet(sn)) // Never add routes to private subnets
-	    fprintf(stderr,"Warning: you have a host %s link to %#o but no subnet route declared\n"
-		    " Consider adding a \"route subnet %o bridge %o\" statement (after all link statements),\n"
-		    " so the rest of the network gets to know about net %#o?\n",
-		    rt_linkname(rttbl_host[i].rt_link), rttbl_host[i].rt_dest,
-		    sn, rttbl_host[i].rt_dest, sn);
-	}
-      }
-    }
-  }
+  check_host_routes();
 
 #if 1
   if (verbose || stats)
