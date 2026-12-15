@@ -2,6 +2,7 @@
 # Chaosnet server for HOSTAB protocol.
 # As an extension, the request can also be a Chaosnet address (octal), which is looked up
 # giving the same response as if the corresponding name had been requested.
+# (This is in the vein of RFC 953, which has a HADDR command for this.)
 
 #    Licensed under the Apache License, Version 2.0 (the "License");
 #    you may not use this file except in compliance with the License.
