@@ -15,6 +15,8 @@ FINGERDP=0
 LOADDP=0
 # The HOSTAB protocol
 HOSTABP=0
+# The NIC Hostname server protocol
+NICP=0
 
 # Read config file
 [ -f ./cbridge-services.conf ] && . ./cbridge-services.conf
@@ -52,4 +54,7 @@ fi
 
 if [ $HOSTABP -gt 0 ]; then
     python3 $CBRIDGE_TOOLS/hostabd.py -s $HOSTAB_DNS -D $HOSTAB_DOMAIN &
+fi
+if [ $NICP -gt 0 ]; then
+    python3 $CBRIDGE_TOOLS/nic-hostname-server.py --chaos -s $NIC_DNS &
 fi
