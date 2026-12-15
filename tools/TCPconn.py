@@ -92,6 +92,21 @@ class TCPconn:
             print('\r\nSocket errror:',msg, file=sys.stderr)
             sys.exit(1)
 
+    def listen(self, port):
+        if debug:
+            print("\r\nBinding to {}".format(port), file=sys.stderr)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        self.sock.bind(("", port)) # IPv4
+        if debug:
+            print("\r\nListening to {}".format(self.sock), file=sys.stderr)
+        self.sock.listen(0)
+        conn, addr = self.sock.accept()
+        if debug:
+            print("\r\nAccepted conn from {!r}".format(addr), file=sys.stderr)
+        self.sock.close()
+        self.sock = conn
+        return addr
+
     def get_message(self, length=488):
         data = self.sock.recv(length)
         if debug:
@@ -99,10 +114,26 @@ class TCPconn:
         if len(data) == 0:
             # This is handled somewhere
             self.sock.close()
-            raise ChaosError("Error: Got no bytes: {}".format(data))
+            raise EOFError("Error: Got no bytes: {}".format(data))
         elif len(data) < length:
             d2 = self.sock.recv(length-len(data))
             if debug:
                 print("\r\n< {} of {} from {}".format(len(d2), length, self), file=sys.stderr)
             data += d2
         return data
+
+    def get_line(self,maxlen=488):
+        rline = b""
+        havesome = False
+        b = self.get_message(1)
+        while b != b"\r" and b != b"\n" and b != b"\215" and b != b"" and len(rline) < maxlen:
+            havesome = True
+            rline += b
+            b = self.get_bytes(1)
+        if rline == b"" and not havesome:
+            raise EOFError("got no data in get_line for {}".format(self))
+        if b == b"\r":
+            b = self.get_message(1)
+            if b != b"\n":
+                raise ChaosError("ERROR: return not followed by newline in get_line from {}: got {}".format(self,b))
+        return rline
