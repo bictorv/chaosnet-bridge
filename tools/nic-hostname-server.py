@@ -1,0 +1,366 @@
+#!/usr/bin/env python3
+#
+# Copyright © 2026 Björn Victor (bjorn@victor.se)
+# Implementation of the NIC Hostname Server Protocol, see RFC 953,
+# using Chaosnet DNS data, adding any non-private IP addresses.
+# Can run as a Chaosnet or TCP server.
+
+#    Licensed under the Apache License, Version 2.0 (the "License");
+#    you may not use this file except in compliance with the License.
+#    You may obtain a copy of the License at
+#
+#        http://www.apache.org/licenses/LICENSE-2.0
+#
+#    Unless required by applicable law or agreed to in writing, software
+#    distributed under the License is distributed on an "AS IS" BASIS,
+#    WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#    See the License for the specific language governing permissions and
+#    limitations under the License.
+
+# Implemented
+# - VERSION
+# - HNAME, HADDR (but no shortnames or aliases)
+# - ALL gives all hosts in Chaos DNS, including any IP addresses, and unique shortnames
+# - ALL-OLD without domain ending
+# but not
+# - ALL-INGWAY - what is a gateway these days?
+# - DOMAINS
+
+import sys, socket, threading, re, time, ipaddress, functools
+# dnspython
+import dns.resolver, dns.zone
+# cbridge/tools
+from chaosnet import StreamConn, ChaosError, set_dns_resolver_address, dns_resolver_address, dns_resolver_name, DNSRecord
+from TCPconn import TCPconn
+from casefoldset import CasefoldSet
+
+debug = False
+
+def nic_server_response(conn, cmd, args=[], chaos_p=False, timeout=2):
+    if isinstance(conn, StreamConn) or chaos_p:
+        eol = b"\215"
+    else:
+        eol = b"\r\n"
+    resp = ["ERR : ILLCOM : Command not recognized"]
+    if cmd == "HELP":
+        resp = ["NIC Internet Hostname Server (RFC 953)",
+                "Keyword\tResponse",
+                "HELP\tThis information",
+                "VERSION\t\"VERSION: <string>\"",
+                "HNAME <hostname>",
+                "\tOne or more matching host table entries",
+                "HADDR <hostaddr>",
+                "\tOne or more matching host table entries",
+                "ALL\tThe entire host table",
+                "ALL-OLD",
+                "\tThe entire host table without domain style names",
+                "ALL-INGWAY",
+                "\tAll known gateways in TENEX/TOPS-20 INTERNET.GATEWAYS format",
+                "DOMAINS",
+                "\tThe entire top-level domain table (domains only)",
+                ]
+    elif cmd == "VERSION":
+        resp = ["VERSION: "+get_version()]
+    elif cmd == "HNAME": 
+        resp = get_info_for_hname(args[0], timeout)
+    elif cmd == "HADDR":
+        resp = get_info_for_haddr(args[0], timeout)
+    elif cmd == "ALL-INGWAY":
+        resp = ["ERR : DIY : You have to build your own based on your local context!"]
+    elif cmd == "DOMAIN":
+        resp = ["ERR : DIY : You have to build your own based on your local context!"]
+    elif cmd in ["ALL","ALL-OLD"]:
+        # @@@@ should cache it, since it takes a long time to generate
+        resp = get_table(timeout, nodom=cmd.endswith("-OLD"))
+
+    if debug:
+        print("Sending response {}".format(resp), file=sys.stderr)
+    if conn is not None:
+        conn.send_data(eol.join(map(lambda s:bytes(s,"ascii"),resp))+eol)
+        conn.close()
+    return resp
+
+def get_all_chaos_hosts(nohosts=False, nonets=True, nodoms=False, noaliases=False, noversions=False):
+    # The root of all info is the address domain.
+    z = dns.zone.from_xfr(dns.query.xfr(dns_resolver_address, 'CH-ADDR.NET.', rdclass=dns.rdataclass.CH))
+    if not nohosts:
+        # All PTRs that have a real address
+        ahpairs = sorted([(int(a.to_text(),8),x.target.to_text(omit_final_dot=True)) for (a,_,x) in z.iterate_rdatas(dns.rdatatype.PTR) if int(a.to_text(),8) & 0xff != 0],key=lambda x:x[0]) if not nohosts else []
+        # Bah. Want them in address-sorted order, but no duplicates
+        hosts = []
+        for (a,h) in ahpairs:
+            if h not in hosts:
+                hosts.append(h)
+    else:
+        hosts = None
+    # All PTRs that have a network address
+    nets = sorted([(int(a.to_text(),8)>>8, x.target.to_text(omit_final_dot=True)) for (a,_,x) in z.iterate_rdatas(dns.rdatatype.PTR) if int(a.to_text(),8) & 0xff == 0],key=lambda x:x[0]) if not nonets else None
+    # Parent of each PTR that has a real address
+    if not nodoms or not noaliases or not noversions: # Need doms for aliases and versions
+        doms = {x.target.parent().to_text(omit_final_dot=True) for (a,_,x) in z.iterate_rdatas(dns.rdatatype.PTR) if int(a.to_text(),8) & 0xff != 0 and "." in x.target.parent().to_text(omit_final_dot=True)}
+    else: 
+        doms = None
+    if not noaliases:
+        aliases = get_all_cnames(doms)
+        # Make empty alias entries for those w/o cnames
+        aliases |= {h:[] for h in hosts if h not in aliases}
+        # Also add aliases w/o domain when they are unique.
+        aliases = make_short_aliases(aliases)
+    else:
+        aliases = None
+    # Versions of all the domains
+    if not noversions:
+        # We already have the address domain
+        versions = sorted([("CH-ADDR.NET",s.serial) for (_,_,s) in z.iterate_rdatas(dns.rdatatype.SOA)] +\
+                          [get_soa_version(d) for d in doms if get_soa_version(d) is not None],
+                          key=lambda x:x[0])
+    else:
+        versions = None
+    return hosts,nets,doms,aliases,versions
+
+@functools.cache
+def get_soa_version(dom, timeout=2):
+    v = DNSRecord(dns.rdatatype.SOA, dom, lambda x,y:x.serial, timeout=timeout)
+    if v is not None:
+        return (dom, v.result[0])
+    
+def make_short_aliases(alist):
+    # alist is dict realname->aliases, all with domain
+    nalist = dict()             # This is the result
+    # traverse all keys, collect shortnames for realname and aliases (removing local duplicates)
+    def al_check(real, aliases, shorts):
+        nalist[real] = aliases.copy()  # copy longnames
+        # These are the shortnames for real
+        # Use a set to remove duplicates, but case-insensitive
+        rs = CasefoldSet({real.split(".",maxsplit=1)[0]})
+        als = CasefoldSet(map(lambda n:n.split(".",maxsplit=1)[0],aliases))
+        short = rs | als
+        # This is how they overlap with previous shortnames
+        overlap = short & shorts # intersection
+        # Don't add those, and go over shortnames for previously copied, removing them.
+        if len(overlap) > 0:
+            short = short - overlap # remove the overlapping ones
+            for r,a in nalist.items():
+                o = CasefoldSet(a) & overlap # intersection
+                for oa in o:
+                    if oa in nalist[r]:
+                        nalist[r].remove(oa)
+        nalist[real] += short   # side effect: add shortname aliases
+        # Return the total shortnames, so they can be passed on to later entries.
+        return shorts | short
+    shorts = CasefoldSet()
+    for r,a in alist.items():
+        shorts = al_check(r,a, shorts)
+    return nalist
+
+def get_all_cnames(doms):
+    cnames = []
+    for d in doms:
+        cnames += get_cnames(d)
+    # Return a unified dict from realname to aliases
+    return {r0:[a for (r,a) in cnames if r==r0] for r0 in {r for (r,_) in cnames}}
+
+def get_cnames(dom):
+    z = dns.zone.from_xfr(dns.query.xfr(dns_resolver_address, dom, rdclass=dns.rdataclass.CH, relativize=False), relativize=False)
+    # (realname, alias) pairs
+    return [(s.target.to_text(omit_final_dot=True),a.to_text(omit_final_dot=True)) for (a,_,s) in z.iterate_rdatas(dns.rdatatype.CNAME)]
+
+
+# Return a hash of all zones and serials
+def get_version():
+    _,_,_,_,versions = get_all_chaos_hosts(nohosts=True, nodoms=True, noaliases=True)
+    return make_version(versions)
+def make_version(versions):
+    import hashlib
+    # Get something humanly understandable too
+    maxver = max(versions,key=lambda x:x[1])[1]
+    # MD5 is enough I think
+    return "{}-{}".format(maxver,hashlib.md5(bytes("{!r}".format(versions),"ascii"), usedforsecurity=False).hexdigest())
+
+def get_table(timeout, nodom=False):
+    from datetime import datetime, timezone
+    import textwrap
+    hosts, nets, domains, aliases, versions = get_all_chaos_hosts()
+    resp = []
+    # Add comment with version and serials, use textwrap to prettify it
+    resp += ["; Host table version {},".format(make_version(versions)),
+             "; generated "+datetime.now().astimezone().strftime("%F %T %z (%Z)")+".",
+             ";"]
+    sv = sorted(versions,key=lambda p:p[0].lower())
+    resp += map(lambda l:l.replace("_"," "),
+                textwrap.wrap("Based on Chaos DNS zones "+\
+                              ", ".join(map(lambda p:"{}_serial_{}".format(p[0],p[1]),
+                                            sv[:-1]))+" and {}_serial_{}".format(sv[-1][0],sv[-1][1])+".",
+                              width=72,break_on_hyphens=False,initial_indent="; ",subsequent_indent="; "))
+    resp += [";"]
+    # DOMAIN is useless
+    # Don't include networks since the numbers are Chaos-specific
+    for h in hosts:
+        resp += get_info_for_hname(h, timeout, nodom=nodom, aliases=aliases[h] if h in aliases else None)
+    return ["BEGIN:"] + resp + ["END:"]
+
+def get_info_for_haddr(haddr, timeout, nodom=False):
+    if (isinstance(haddr, str) and re.match("^[0-7]+$", haddr)) or (isinstance(haddr,int) and haddr <= 0xffff):
+        if isinstance(haddr, str):
+            haddr = int(haddr, 8)
+        hptr = "{:o}.CH-ADDR.NET".format(haddr)
+        cl = "CH"
+    else:
+        hptr = ipaddress.ip_address(haddr).reverse_pointer
+        cl = "IN"
+    hname = DNSRecord(dns.rdatatype.PTR, hptr, lambda a,x: a.target.to_text(), timeout=timeout, rclass=cl).result
+    if hname and isinstance(hname,list) and len(hname) > 0:
+        hname = hname[0]
+        r = get_info_for_hname(hname, timeout, nodom=nodom)
+    else:
+        r = None
+    if r is None or len(r) == 0:
+        r = ["ERR : ADRNFD : Address not found"]
+    return r
+
+def get_host_info(name, timeout=2):
+    hinfo = {}
+    a = []
+    try:
+        # Look for CHaosnet data manually. IP addresses are gotten from gethostbyname_ex.
+        h = dns.query.udp(dns.message.make_query(name, dns.rdatatype.ANY, rdclass=dns.rdataclass.CH), dns_resolver_address, timeout=timeout)
+        aname = None
+        # answer is a set, find only the interesting ones
+        for t in h.answer:
+            if aname is None:
+                # Pick up the expanded/pretty name from the answer
+                aname = t.name.to_text(omit_final_dot=True)
+            # t is a dns.rrset.RRset object
+            if t.rdtype == dns.rdatatype.HINFO and len(hinfo) == 0:
+                for d in t:
+                    hinfo['os'] = str(d.os.decode())
+                    hinfo['cpu'] = str(d.cpu.decode())
+            elif t.rdtype == dns.rdatatype.A:
+                for d in t:
+                    a.append(d.address)
+    except dns.exception.DNSException as e:
+        print("Error", e, file=sys.stderr)
+        return None
+    a.sort()
+    return {'name': [name if aname is None else aname], 'addrs':a, 'hinfo':hinfo}
+
+def get_info_for_hname(hname, timeout, nodom=False, aliases=None):
+    resp = ["ERR : NAMNFD : Name not found"] # Default response
+    info = get_host_info(hname, timeout=timeout)
+    if debug:
+        print("hname {!r} info {!r}".format(hname, info), file=sys.stderr)
+    try:
+        name,_,ips = socket.gethostbyname_ex(hname)
+        if debug:
+            print("hname {!r} name {!r} aliases {!r} ips {!r}".format(hname, name, ipaliases, ips), file=sys.stderr)
+        if ips:
+            # Only save non-private IP addrs
+            info['addrs'] += [i for i in ips if not ipaddress.ip_address(i).is_private]
+            gotip = True
+            # don't do this, it can pick up aliases through sharing private IPs
+            if False and name.lower() not in map(lambda x:x.lower(),info['name']):
+                info['name'].append(name)
+    except socket.error as msg:
+        if debug:
+            print("gethostbyname_ex: {}".format(msg), file=sys.stderr)
+    if aliases is not None:
+        for a in aliases:
+            if a.lower() not in map(lambda x:x.lower(),info['name']):
+                info['name'].append(a)
+    if info and 'addrs' in info and info['addrs']:
+        if nodom:               # Make a list of unique short names
+            info['name'] = list(CasefoldSet([n.split(".", maxsplit=1)[0] for n in info['name']]))
+        ads = ["CHAOS {:o}".format(a) if isinstance(a,int) else a for a in info['addrs']]
+        resp = ["HOST : " + ", ".join(ads) +
+                " : "+", ".join(info['name'])+" : "+
+                (info['hinfo']['cpu'] if 'hinfo' in info and 'cpu' in info['hinfo'] else "") + " : "+
+                (info['hinfo']['os'] if 'hinfo' in info and 'os' in info['hinfo'] else "") + 
+                " ::"]          # Never any WKS
+    else:
+        if debug:
+            print("Not enough info for {}: {!r}".format(hname, info), file=sys.stderr)
+        return ["ERR : NAMNFD : Name not found"]
+    return resp
+
+def nic_server(conn, timeout=2):
+    try:
+        line = conn.get_line()
+        if debug:
+            print("Got command line {}".format(line), file=sys.stderr)
+        cmd = str(line,"ascii").strip().split(" ",maxsplit=1)
+        if debug:
+            print("Command {!r} args {!r}".format(cmd[0],cmd[1:]), file=sys.stderr)
+        resp = nic_server_response(conn, cmd[0].upper(), cmd[1:], timeout=timeout)
+
+    except (ChaosError, OSError) as m:
+        if debug:
+            print(m, file=sys.stderr)
+        try:
+            conn.close()
+        finally:
+            return
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser(description="NIC Hostname Server")
+    parser.add_argument("-d",'--debug',dest='debug',action='store_true',
+                            help='Turn on debug printouts')
+    parser.add_argument("-s",'--dns-server',default=dns_resolver_name,
+                            help='DNS server to use, default '+dns_resolver_name)
+    parser.add_argument("-t",'--timeout',default=2,type=int,
+                            help='DNS timeout in seconds, default 2')
+    parser.add_argument("-m",'--maxthreads',default=10,type=int,
+                            help='Max number of active threads/connections, default 10')
+    pgroup = parser.add_mutually_exclusive_group()
+    pgroup.add_argument("-T","--tcp", action='store_true',
+                        help="Use TCP rather than Chaosnet")
+    pgroup.add_argument("-C","--chaos", action='store_true',
+                        help="Use Chaosnet rather than TCP")
+    parser.add_argument("cmd", nargs='?', help="Run this command (instead of starting the server)")
+    parser.add_argument("args", nargs='*', help="with these args")
+    
+    args = parser.parse_args()
+
+    dns_resolver_address = set_dns_resolver_address(args.dns_server)
+
+    if args.debug:
+        debug = True
+        print(args, file=sys.stderr)
+        print("Using DNS addr {}".format(dns_resolver_address))
+
+    if args.cmd:
+        # Shortcut for debugging server
+        resp = nic_server_response(None, args.cmd.upper(), args.args)
+        print("\n".join(resp), file=sys.stdout)
+        exit(0)
+
+    if not args.tcp and not args.chaos:
+        print("Neither TCP nor Chaos was specified, using TCP.", file=sys.stderr)
+        args.tcp = True
+
+    while True:
+        try:
+            if args.chaos:
+                c = StreamConn()
+            elif args.tcp:
+                c = TCPconn()
+            c.set_debug(debug)
+            h = c.listen("NIC-HOSTNAME" if args.chaos else 101)
+            if debug:
+                print("Conn from {}".format(h), file=sys.stderr)
+            if args.chaos:
+                c.send_opn()
+            xec = threading.Thread(target=nic_server, args=(c, args.timeout))
+            xec.start()
+        except (BrokenPipeError, OSError, ChaosError) as msg:
+            if debug:
+                print("Error: {}".format(msg), file=sys.stderr)
+            # Could be cbridge crashed?
+            time.sleep(10)
+            continue
+        finally:
+            while threading.active_count() > args.maxthreads:
+                # Wait until some terminate and free up
+                if debug:
+                    print("Active threads now {}, sleeping".format(threading.active_count()), file=sys.stderr)
+                time.sleep(3)
