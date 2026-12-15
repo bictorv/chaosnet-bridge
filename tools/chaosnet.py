@@ -134,18 +134,17 @@ class NCPConn:
         except OSError as msg:
             raise ChaosSocketError(msg)
 
-    def get_line(self):
-        # Read an OPN/CLS in response to our RFC
+    def get_line(self,maxlen=488):
+        # Read e.g. an OPN/CLS in response to our RFC
         rline = b""
         havesome = False
         b = self.get_bytes(1)
-        while b != b"\r" and b != b"\n" and b != b"\215" and b != b"":
+        while b != b"\r" and b != b"\n" and b != b"\215" and b != b"" and len(rline) < maxlen:
             havesome = True
             rline += b
             b = self.get_bytes(1)
         if rline == b"" and not havesome:
             raise EOFError("got no data in get_line for {}".format(self))
-            # raise ChaosError("got no data in get_line for {}".format(self))
         if b == b"\r":
             b = self.get_bytes(1)
             if b != b"\n":
@@ -1117,17 +1116,14 @@ def set_dns_resolver_address(adorname):
 
 class DNSRecord:
     result = None
-    def __init__(self, rr, namestring, parser, timeout=2, options=None):
+    def __init__(self, rr, namestring, parser, timeout=2, options=None, rclass="CH"):
         try:
             if debug:
                 print("DNS query for {} to resolver address {}".format(namestring, dns_resolver_address), file=sys.stderr)
-            h = dns.query.udp(dns.message.make_query(namestring, rr, rdclass=dns.rdataclass.CH),
+            h = dns.query.udp(dns.message.make_query(namestring, rr, 
+                                                     rdclass=dns.rdataclass.CH if rclass=="CH" else dns.rdataclass.IN),
                                   dns_resolver_address, timeout=timeout)
-            result = []
-            for t in h.answer:
-                if t.rdtype == rr:
-                    for d in t:
-                        result.append(parser(d, options))
+            result = [parser(d, options) for t in h.answer for d in t if rr == dns.rdatatype.ANY or t.rdtype == rr]
             if len(result) > 0:
                 self.result = result
         except AttributeError as e:
@@ -1141,19 +1137,23 @@ class DNSRecord:
             print("Error:", e, file=sys.stderr)
 
 @functools.cache
-def dns_name_of_address(addrstring, onlyfirst=False, timeout=5):
-    if type(addrstring) is int:
-        name = "{:o}.CH-ADDR.NET.".format(addrstring)
-        addrstring = "{:o}".format(addrstring)
+def dns_name_of_address(addrstring, onlyfirst=False, timeout=5, rclass="CH"):
+    if rclass=="CH":
+        if type(addrstring) is int:
+            name = "{:o}.CH-ADDR.NET.".format(addrstring)
+            addrstring = "{:o}".format(addrstring)
+        else:
+            name = "{}.CH-ADDR.NET.".format(addrstring)
     else:
-        name = "{}.CH-ADDR.NET.".format(addrstring)
+        import ipaddress
+        name = ipaddress.ip_address(addrstring).reverse_pointer
     def parse_ptr(d, options=None):
         n = d.target.to_text(omit_final_dot=True)
         if options and 'onlyfirst' in options and options['onlyfirst']:
             return n.split(".",maxsplit=1)[0]
         else:
             return n
-    r = DNSRecord(dns.rdatatype.PTR, name, parse_ptr, timeout=timeout, options=dict(onlyfirst=onlyfirst)).result
+    r = DNSRecord(dns.rdatatype.PTR, name, parse_ptr, timeout=timeout, options=dict(onlyfirst=onlyfirst, rclass=rclass)).result
     return r[0] if r and len(r) > 0 else r
 @functools.cache
 def get_canonical_name(hname, timeout=5, onlyfirst=False):
@@ -1162,82 +1162,85 @@ def get_canonical_name(hname, timeout=5, onlyfirst=False):
     else:
         return next((dns_name_of_address(a, onlyfirst=onlyfirst, timeout=timeout) for a in dns_addr_of_name_search(hname, timeout=timeout)),hname)
 @functools.cache
-def get_dns_host_info(name, timeout=5):
+def get_dns_host_info(name, timeout=5, rclass="CH"):
     def parse_hinfo(d, options=None):
         return dict(os=str(d.os.decode()), cpu=str(d.cpu.decode()))
-    r = DNSRecord(dns.rdatatype.HINFO, name, parse_hinfo, timeout=timeout).result
+    r = DNSRecord(dns.rdatatype.HINFO, name, parse_hinfo, timeout=timeout, rclass=rclass).result
     return r[0] if r and len(r) > 0 else r
 @functools.cache
-def dns_addr_of_name(name, timeout=5):
+def dns_addr_of_name(name, timeout=5, rclass="CH"):
     def parse_addr(d, options=None):
         return d.address
     def parse_cname(d, options=None):
-        return dns_addr_of_name(d.target.to_text(), timeout=timeout)
-    r = DNSRecord(dns.rdatatype.A, name, parse_addr, timeout=timeout).result
+        return dns_addr_of_name(d.target.to_text(), timeout=timeout, rclass=rclass)
+    r = DNSRecord(dns.rdatatype.A, name, parse_addr, timeout=timeout, rclass=rclass).result
     if r is None:
-        r = DNSRecord(dns.rdatatype.CNAME, name, parse_cname, timeout=timeout).result
+        r = DNSRecord(dns.rdatatype.CNAME, name, parse_cname, timeout=timeout, rclass=rclass).result
         return r[0] if r and len(r) > 0 else r
     else:
         return r
-def dns_addr_of_name_search(name, timeout=5, searchlist=None):
+def dns_addr_of_name_search(name, timeout=5, searchlist=None, rclass="CH"):
     if searchlist is None:
         searchlist = default_dns_searchlist
     if "." in name or searchlist is None:
-        return dns_addr_of_name(name, timeout=timeout)
+        return dns_addr_of_name(name, timeout=timeout, rclass=rclass)
     for s in searchlist:
-        r = dns_addr_of_name(name+"."+s, timeout=timeout)
+        r = dns_addr_of_name(name+"."+s, timeout=timeout, rclass=rclass)
         if r:
             return r
 @functools.cache
-def dns_responsible(name, timeout=2):
+def dns_responsible(name, timeout=2, rclass="CH"):
     def parse_rp(d, options=None):
         m = d.mbox
         maddr = str(m.labels[0],"ascii")+"@"+m.parent().to_text(omit_final_dot=True)
         tx = d.txt
         if tx != dns.name.root:
             # texts = DNSRecord(dns.rdatatype.TXT, tx.to_text(), lambda d,o=None: list(map(lambda x: str(x,"ascii"),d.strings))).result
-            texts = dns_text(tx.to_text(), timeout=timeout)
+            texts = dns_text(tx.to_text(), timeout=timeout, rclass=rclass)
         else:
             texts = None
         return dict(mbox=maddr, text=texts)
-    return DNSRecord(dns.rdatatype.RP, name, parse_rp, timeout=timeout).result
+    return DNSRecord(dns.rdatatype.RP, name, parse_rp, timeout=timeout, rclass=rclass).result
 @functools.cache
-def dns_text(name, timeout=2):
+def dns_text(name, timeout=2, rclass="CH"):
     def parse_txt(d, options=None):
         return [str(x,"utf8") for x in d.strings]
-    return DNSRecord(dns.rdatatype.TXT, name, parse_txt, timeout=timeout).result
+    return DNSRecord(dns.rdatatype.TXT, name, parse_txt, timeout=timeout, rclass=rclass).result
 @functools.cache
-def dns_netname(subnet, timeout=2):
+def dns_netname(subnet, timeout=2, rclass="CH"):
     def parse_ptr(d, options=None):
         return d.target.to_text(omit_final_dot=True)
-    r = DNSRecord(dns.rdatatype.PTR, "{:o}.CH-ADDR.NET.".format(subnet*256), parse_ptr, timeout=timeout).result
+    if rclass == "CH":
+        r = DNSRecord(dns.rdatatype.PTR, "{:o}.CH-ADDR.NET.".format(subnet*256), parse_ptr, timeout=timeout).result
+    else:
+        r = []
     return r[0] if r and len(r) > 0 else r
 
 # Since default_domain can be a list, we can't cache this.
 # @functools.cache
-def dns_info_for(name, timeout=2, dns_address=dns_resolver_address, default_domain=None):
+def dns_info_for(name, timeout=2, dns_address=dns_resolver_address, default_domain=None, rclass="CH"):
     if dns_address:
         set_dns_resolver_address(dns_address)
     if isinstance(name, str):
         oname = None
         if "." in name or default_domain is None:
-            addrs = dns_addr_of_name(name, timeout=timeout)
+            addrs = dns_addr_of_name(name, timeout=timeout, rclass=rclass)
         elif "." not in name and default_domain:
             oname = name
             for dd in default_domain:
                 name = oname+"."+dd
-                addrs = dns_addr_of_name(name, timeout=timeout)
+                addrs = dns_addr_of_name(name, timeout=timeout, rclass=rclass)
                 if addrs:
                     break
         canonical = None
         if addrs and len(addrs) > 0:
-            c = dns_name_of_address(addrs[0], timeout=timeout)
+            c = dns_name_of_address(addrs[0], timeout=timeout, rclass=rclass)
             if c != name:
                 canonical = c
                 name = canonical
-        hinfo = get_dns_host_info(name, timeout=timeout)
-        rp = dns_responsible(name, timeout=timeout)
-        txt = dns_text(name, timeout=timeout)
+        hinfo = get_dns_host_info(name, timeout=timeout, rclass=rclass)
+        rp = dns_responsible(name, timeout=timeout, rclass=rclass)
+        txt = dns_text(name, timeout=timeout, rclass=rclass)
         d = {}
         if addrs or hinfo or rp or txt:
             d['name'] = [name] if oname is None else [name,oname]
@@ -1256,17 +1259,17 @@ def dns_info_for(name, timeout=2, dns_address=dns_resolver_address, default_doma
         return d
     elif isinstance(name, int):
         if (name <= 0xff):
-            nn = dns_netname(name, timeout=timeout)
+            nn = dns_netname(name, timeout=timeout, rclass=rclass)
             if nn:
-                rp = dns_responsible(nn, timeout=timeout)
+                rp = dns_responsible(nn, timeout=timeout, rclass=rclass)
                 if rp:
                     return dict(netname=nn,responsible=rp)
                 else:
                     return dict(netname=nn)
         else:
-            n = dns_name_of_address(name, timeout=timeout)
+            n = dns_name_of_address(name, timeout=timeout, rclass=rclass)
             if n:
-                d = dns_info_for(n, timeout=timeout)
+                d = dns_info_for(n, timeout=timeout, rclass=rclass)
                 if d:
                     return dict(name=n)|d
                 else:
