@@ -618,6 +618,7 @@ static void print_resolver_state(struct __res_state *sp)
 }
 #endif
 
+// @@@@ TODO: support IPv6 DNS server addresses, if we have IPv6
 static int n_parsed_servers = 0;
 static struct sockaddr_in parsed_servers[MAX_DNS_SERVERS];
 
@@ -630,7 +631,6 @@ init_chaos_dns_state(res_state statp)
     
   // Use default
   if (n_dns_servers == 0) {
-    fprintf(stderr,"DNS: adding default server %s\n", CHAOS_DNS_SERVER);
     chaos_dns_servers[n_dns_servers++] = strdup(CHAOS_DNS_SERVER);
   }
   // parse nameservers
@@ -749,6 +749,8 @@ parse_dns_config_line()
     if ((strcasecmp(tok, "server") == 0) || (strcasecmp(tok,"servers") == 0)) {
       tok = strtok(NULL, " \t\r\n");
       if (tok == NULL) { fprintf(stderr,"dns: no server specified\n"); return -1; }
+      // Reset this, so we override any defaults
+      n_dns_servers = 0;
       for (sp = tok, ep = index(tok, ','); ep != NULL; sp = ep+1, ep = index(ep+1, ',')) {
 	if (n_dns_servers > MAX_DNS_SERVERS) {
 	  fprintf(stderr,"Error in dns \"servers\" setting - too many servers listed, max %d\n", MAX_DNS_SERVERS);
@@ -799,7 +801,6 @@ parse_dns_config_line()
     }
   }
   if (n_dns_servers == 0) {
-    fprintf(stderr,"dns: adding default server %s\n", CHAOS_DNS_SERVER);
     chaos_dns_servers[n_dns_servers++] = strdup(CHAOS_DNS_SERVER);
   }
   return n_dns_servers;
@@ -819,15 +820,6 @@ print_config_dns()
     printf(" Chaos DNS server%s: ", n_dns_servers == 1 ? "" : "s");
     for (int i = 0; i < n_dns_servers; i++)
       printf(i == 0 ? "%s" : ",%s", chaos_dns_servers[i]);
-    printf("\n");
-  }
-  if ((n_dns_servers == 1) && (strcasecmp(chaos_dns_servers[0],"dns.chaosnet.net") != 0)) {
-    // @@@@ but if it is on a private network it's normal to have only one
-    // @@@@ Consider only+simply listing dns.chaosnet.net?
-    printf(" Suggested DNS servers: ");
-    int nrec = dns_list_root_nameservers();
-    if (nrec > MAX_DNS_SERVERS) 
-      printf(" (pick MAX %d of those)", MAX_DNS_SERVERS);
     printf("\n");
   }
   printf(" Chaos address domain %s\n DNS tracing %s\n",
