@@ -26,7 +26,7 @@
 # - ALL-INGWAY - what is a gateway these days?
 # - DOMAINS
 
-import sys, socket, threading, re, time, ipaddress, functools
+import sys, socket, threading, re, time, ipaddress, functools, os
 # dnspython
 import dns.resolver, dns.zone
 # cbridge/tools
@@ -37,6 +37,11 @@ from casefoldset import CasefoldSet
 debug = False
 # This is our Chaosnet address domain
 chaos_address_domain = "CH-ADDR.NET."
+# Cache tables here
+cache_directory = "/tmp/"
+cache_time = 15*60              # Cache it for 15 minutes
+# Timeout for receiving command from remote
+command_timeout = 5             # seconds
 
 def nic_server_response(conn, cmd, args=[], chaos_p=False, timeout=2):
     if isinstance(conn, StreamConn) or chaos_p:
@@ -72,15 +77,52 @@ def nic_server_response(conn, cmd, args=[], chaos_p=False, timeout=2):
     elif cmd == "DOMAIN":
         resp = ["ERR : DIY : You have to build your own based on your local context!"]
     elif cmd in ["ALL","ALL-OLD"]:
-        # @@@@ should cache it, since it takes a long time to generate
+        # cache it, since it takes a long time to generate
+        v = get_version()
+        cf = cache_directory+"hosts."+cmd.lower()+"."+v
+        resp,was_cached = get_cached_file(cf, conn, eol)
+        if was_cached:
+            return resp
         resp = get_table(timeout, nodom=cmd.endswith("-OLD"))
-
+        save_cached_file(cf,resp)
+    elif conn is not None:
+        print("Bad command received from {}".format(conn.remote), file=sys.stderr)
     if debug:
         print("Sending response {}".format(resp), file=sys.stderr)
     if conn is not None:
         conn.send_data(eol.join(map(lambda s:bytes(s,"ascii"),resp))+eol)
-        conn.close()
     return resp
+
+def save_cached_file(cf,resp):
+    try:
+        with open(cf,"w") as f:
+            for line in resp:
+                print(line, file=f)
+    except PermissionError as m:
+        if debug:
+            print("Failed saving table to {}: {}".format(cf,m), file=sys.stderr)
+
+def get_cached_file(cf, conn, eol):
+    if os.path.isfile(cf) and time.time() - os.path.getmtime(cf) < cache_time:
+        if debug:
+            print("Cached file {} exists, sending that".format(cf), file=sys.stderr)
+        try:
+            with open(cf) as f:
+                if conn is None:
+                    return [line.rstrip('\r\n') for line in f],True
+                else:
+                    ll = [bytes(line.rstrip('\r\n'),"ascii") for line in f]
+                    if debug:
+                        print("Sending {} lines to {}".format(len(ll), conn), file=sys.stderr)
+                    conn.send_data(eol.join(ll)+eol)
+                    return None,True
+        except (PermissionError,FileNotFoundError) as m:
+            if debug:
+                print("Error reading {}: {}".format(cf,m), file=sys.stderr)
+    elif debug and os.path.isfile(cf):
+        print("File cache timed out for {}: age {}".format(cf, time.time() - os.path.getmtime(cf)),
+              file=sys.stderr)
+    return None,False
 
 def get_all_chaos_hosts(nohosts=False, nonets=True, nodoms=False, noaliases=False, noversions=False):
     # The root of all info is the address domain.
@@ -233,12 +275,12 @@ def get_host_info(name, timeout=2):
             # Pick up the expanded/pretty name from the answer
             aname = h.answer[0].name.to_text(omit_final_dot=True)
             # Did we get a HINFO record?
-            hin = next(rr for rr in h.answer if rr.rdtype == dns.rdatatype.HINFO)
+            hin = next((rr for rr in h.answer if rr.rdtype == dns.rdatatype.HINFO),None)
             if hin is not None:
                 hinfo['os'] = hin[0].os.decode()
                 hinfo['cpu'] = hin[0].cpu.decode()
             # Get addresses (they are all collected in one RRSet)
-            a = [d.address for d in next(rr for rr in h.answer if rr.rdtype == dns.rdatatype.A) 
+            a = [d.address for d in next((rr for rr in h.answer if rr.rdtype == dns.rdatatype.A),None) 
                  # @@@@ maybe care about this in the future?
                  # if d.domain.to_text().upper() == chaos_address_domain
                  ]
@@ -256,12 +298,12 @@ def get_info_for_hname(hname, timeout, nodom=False, aliases=None):
     try:
         name,_,ips = socket.gethostbyname_ex(hname)
         if debug:
-            print("hname {!r} name {!r} aliases {!r} ips {!r}".format(hname, name, ipaliases, ips), file=sys.stderr)
+            print("hname {!r} name {!r} ips {!r}".format(hname, name, ips), file=sys.stderr)
         if ips:
             # Only save non-private IP addrs
             info['addrs'] += [i for i in ips if not ipaddress.ip_address(i).is_private]
             gotip = True
-            # Don't collect aliases from gethostbyname_ex, it can pick them up through sharing private IPs
+            # Don't collect name or aliases from gethostbyname_ex, it can pick them up through sharing private IPs
     except socket.error as msg:
         if debug:
             print("gethostbyname_ex: {}".format(msg), file=sys.stderr)
@@ -286,18 +328,28 @@ def get_info_for_hname(hname, timeout, nodom=False, aliases=None):
     return resp
 
 def nic_server(conn, timeout=2):
+    import concurrent.futures
     try:
-        line = conn.get_line()
+        # Try some robustness: require a command within command_timeout seconds
+        # cf https://coderivers.org/blog/python-timeout/
+        with concurrent.futures.ThreadPoolExecutor() as exc:
+            f = exc.submit(conn.get_line)
+            try:
+                line = f.result(timeout=command_timeout)
+            except TimeoutError:
+                print("Timeout reading command from {}".format(conn.remote), file=sys.stderr)
+                conn.close()
+                return
         if debug:
             print("Got command line {}".format(line), file=sys.stderr)
         cmd = str(line,"ascii").strip().split(" ",maxsplit=1)
         if debug:
             print("Command {!r} args {!r}".format(cmd[0],cmd[1:]), file=sys.stderr)
         resp = nic_server_response(conn, cmd[0].upper(), cmd[1:], timeout=timeout)
-
     except (ChaosError, OSError) as m:
         if debug:
             print(m, file=sys.stderr)
+    finally:
         try:
             conn.close()
         finally:
@@ -310,6 +362,12 @@ if __name__ == '__main__':
                             help='Turn on debug printouts')
     parser.add_argument("-s",'--dns-server',default=dns_resolver_name,
                             help='DNS server to use, default '+dns_resolver_name)
+    parser.add_argument("--cache-directory",default=cache_directory,
+                        help="Directory where to cache generated tables, default "+cache_directory)
+    parser.add_argument("--cache-time",default=cache_time,type=int,
+                        help="How many minutes to cache generated tables, default "+str(cache_time//60))
+    parser.add_argument("--command-timeout",default=command_timeout,type=int,
+                        help="Timeout for receiving command from remote end (seconds), default "+str(command_timeout))
     # Maybe do this?
     # parser.add_argument("-A",'--chaos-address-domain',default=chaos_address_domain,
     #                         help='Domain where Chaosnet addresses are, default '+chaos_address_domain)
@@ -336,6 +394,23 @@ if __name__ == '__main__':
         debug = True
         print(args, file=sys.stderr)
         print("Using DNS addr {}".format(dns_resolver_address))
+
+    if args.cache_directory:
+        if not(os.path.isdir(args.cache_directory)) or not(args.cache_directory.endswith("/")):
+            print("Bad --cache-directory {!r} - must be a directory and end with /".format(args.cache_directory),
+                  file=sys.stderr)
+            exit(1)
+        cache_directory = args.cache_directory
+    if args.cache_time:
+        if args.cache_time < 0:
+            print("Bad --cache-time {!r} - must be non-negative".format(args.cache_time), file=sys.stderr)
+            exit(1)
+        cache_time = args.cache_time*60 # minutes to secodns
+    if args.command_timeout:
+        if not(args.command_timeout > 0):
+            print("Bad --command-timeout {!r} - must be positive".format(args.command_timeout), file=sys.stderr)
+            exit(1)
+        command_timeout = args.command_timeout
 
     if args.cmd:
         # Shortcut for debugging server
