@@ -21,6 +21,7 @@ Keeping the CRL (certificate revocation list) up-to-date. These may also **NEED 
 Services. You will need to **READ AND EDIT** these to your local circumstances.
 - cbfile-server.service - runs the FILE server provided [here](https://tumbleweed.nu/r/chaos/dir?ci=tip&name=chcbridge).
 - chaosnet-rtape.service - runs the RTAPE server provided [here](https://github.com/Chaosnet/chaosnet-tools).
+- nic-hostname-server.service - runs the HOSTNAME server for TCP
 - nft-dnschaos.service - runs an [NFT packet filtering](https://wiki.nftables.org/wiki-nftables) script to support Chaosnet DNS (e.g. from TOPS-20)
   - nft-dnschaos.sh - runs the DNS NFT program, see below
   - nft-dnschaos.py - Python program to set up DNS packet filtering to send Chaosnet-class DNS queries to a separate DNS server
