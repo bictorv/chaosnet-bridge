@@ -18,13 +18,16 @@
 #    limitations under the License.
 
 # Implemented
-# - VERSION
+# - VERSION - based on DNS zone serials
 # - HNAME, HADDR (but no shortnames or aliases)
 # - ALL gives all hosts in Chaos DNS, including any IP addresses, and unique shortnames
-# - ALL-OLD without domain ending
+# - ALL-OLD same without domain ending
+# - DOMAINS - both useless and makes TOPS-20 barf, but still
 # but not
-# - ALL-INGWAY - what is a gateway these days?
-# - DOMAINS
+# - ALL-INGWAY - gateways are always local
+#
+# Note that neither ALL nor ALL-OLD include NET, GATEWAY or DOMAIN entries.
+# Note that HNAME and HADDR responses lack aliases which may appear in ALL/ALL-OLD responses.
 
 import sys, socket, threading, re, time, ipaddress, functools, os
 # dnspython
@@ -39,7 +42,7 @@ debug = False
 chaos_address_domain = "CH-ADDR.NET."
 # Cache tables here
 cache_directory = "/tmp/"
-cache_time = 15*60              # Cache it for 15 minutes
+cache_time = 15*60              # Cache it for 15 minutes - or more?
 # Timeout for receiving command from remote
 command_timeout = 5             # seconds
 
@@ -48,7 +51,7 @@ def nic_server_response(conn, cmd, args=[], chaos_p=False, timeout=2):
         eol = b"\215"
     else:
         eol = b"\r\n"
-    resp = ["ERR : ILLCOM : Command not recognized"]
+    resp = ["ERR : ILLCOM : Command not recognized :"]
     if cmd == "HELP":
         resp = ["NIC Internet Hostname Server (RFC 953)",
                 "Keyword\tResponse",
@@ -73,9 +76,10 @@ def nic_server_response(conn, cmd, args=[], chaos_p=False, timeout=2):
     elif cmd == "HADDR":
         resp = get_info_for_haddr(args[0], timeout)
     elif cmd == "ALL-INGWAY":
-        resp = ["ERR : DIY : You have to build your own based on your local context!"]
-    elif cmd == "DOMAIN":
-        resp = ["ERR : DIY : You have to build your own based on your local context!"]
+        resp = ["ERR : DIY : You have to build your own based on your local context! :"]
+    elif cmd == "DOMAINS":
+        # resp = ["ERR : DIY : You have to build your own based on your local context! :"]
+        resp = get_domains()
     elif cmd in ["ALL","ALL-OLD"]:
         # cache it, since it takes a long time to generate
         v = get_version()
@@ -88,13 +92,23 @@ def nic_server_response(conn, cmd, args=[], chaos_p=False, timeout=2):
     elif conn is not None:
         print("Bad command received from {}".format(conn.remote), file=sys.stderr)
     if debug:
-        print("Sending response {}".format(resp), file=sys.stderr)
+        print("Sending response ({} lines)".format(len(resp)), file=sys.stderr)
     if conn is not None:
         conn.send_data(eol.join(map(lambda s:bytes(s,"ascii"),resp))+eol)
     return resp
 
 def save_cached_file(cf,resp):
     try:
+        import glob
+        old = cf.rsplit(".", maxsplit=1)[0]+".*"
+        for fn in glob.glob(old):
+            try:
+                if debug:
+                    print("Removing old cache file {}".format(fn), file=sys.stderr)
+                os.remove(fn)
+            except OSError as m:
+                if debug:
+                    print("Failed to remove old cache file {}: {}".format(fn, m), file=sys.stderr)
         with open(cf,"w") as f:
             for line in resp:
                 print(line, file=f)
@@ -105,7 +119,8 @@ def save_cached_file(cf,resp):
 def get_cached_file(cf, conn, eol):
     if os.path.isfile(cf) and time.time() - os.path.getmtime(cf) < cache_time:
         if debug:
-            print("Cached file {} exists, sending that".format(cf), file=sys.stderr)
+            print("Cached file {} exists (age {}, ct {}), sending that".format(cf,time.time() - os.path.getmtime(cf), cache_time),
+                  file=sys.stderr)
         try:
             with open(cf) as f:
                 if conn is None:
@@ -211,6 +226,13 @@ def get_cnames(dom):
     # (realname, alias) pairs
     return [(s.target.to_text(omit_final_dot=True),a.to_text(omit_final_dot=True)) for (a,_,s) in z.iterate_rdatas(dns.rdatatype.CNAME)]
 
+def get_domains():
+    _,_,doms,_,_ = get_all_chaos_hosts(nohosts=True, noaliases=True, nonets=True, noversions=True)
+    # No addresses, sorry, but at least something? :-)
+    return ["BEGIN:",
+            "; You have to find the servers yourself, sorry."]+\
+            ["DOMAIN :: {} :".format(d) for d in sorted(doms,key=lambda x:x.lower())]+\
+            ["END:"]
 
 # Return a hash of all zones and serials
 def get_version():
@@ -226,7 +248,7 @@ def make_version(versions):
 def get_table(timeout, nodom=False):
     from datetime import datetime, timezone
     import textwrap
-    hosts, nets, domains, aliases, versions = get_all_chaos_hosts()
+    hosts, _, domains, aliases, versions = get_all_chaos_hosts(nonets=True)
     resp = []
     # Add comment with version and serials, use textwrap to prettify it
     resp += ["; Host table version {},".format(make_version(versions)),
@@ -240,7 +262,7 @@ def get_table(timeout, nodom=False):
                                             sv[:-1]))+", and {}_serial_{}".format(sv[-1][0],sv[-1][1])+".",
                               width=78,break_on_hyphens=False,initial_indent="; ",subsequent_indent="; "))
     resp += [";"]
-    # DOMAIN is useless, and don't include NETWORKs since the numbers are Chaos-specific.
+    # DOMAIN is useless and makes TOPS-20 barf, and don't include NETWORKs since the numbers are Chaos-specific.
     for h in hosts:
         resp += get_info_for_hname(h, timeout, nodom=nodom, aliases=aliases[h] if h in aliases else None)
     return ["BEGIN:"] + resp + ["END:"]
@@ -261,7 +283,7 @@ def get_info_for_haddr(haddr, timeout, nodom=False):
     else:
         r = None
     if r is None or len(r) == 0:
-        r = ["ERR : ADRNFD : Address not found"]
+        r = ["ERR : ADRNFD : Address not found :"]
     return r
 
 def get_host_info(name, timeout=2):
@@ -291,22 +313,17 @@ def get_host_info(name, timeout=2):
     return {'name': [name if aname is None else aname], 'addrs':a, 'hinfo':hinfo}
 
 def get_info_for_hname(hname, timeout, nodom=False, aliases=None):
-    resp = ["ERR : NAMNFD : Name not found"] # Default response
+    resp = ["ERR : NAMNFD : Name not found :"] # Default response
     info = get_host_info(hname, timeout=timeout)
-    if debug:
-        print("hname {!r} info {!r}".format(hname, info), file=sys.stderr)
     try:
         name,_,ips = socket.gethostbyname_ex(hname)
-        if debug:
-            print("hname {!r} name {!r} ips {!r}".format(hname, name, ips), file=sys.stderr)
         if ips:
             # Only save non-private IP addrs
             info['addrs'] += [i for i in ips if not ipaddress.ip_address(i).is_private]
             gotip = True
             # Don't collect name or aliases from gethostbyname_ex, it can pick them up through sharing private IPs
     except socket.error as msg:
-        if debug:
-            print("gethostbyname_ex: {}".format(msg), file=sys.stderr)
+        pass
     if aliases is not None:
         for a in aliases:
             if a.lower() not in map(lambda x:x.lower(),info['name']):
@@ -324,7 +341,7 @@ def get_info_for_hname(hname, timeout, nodom=False, aliases=None):
     else:
         if debug:
             print("Not enough info for {}: {!r}".format(hname, info), file=sys.stderr)
-        return ["ERR : NAMNFD : Name not found"]
+        return ["ERR : NAMNFD : Name not found :"]
     return resp
 
 def nic_server(conn, timeout=2):
@@ -364,7 +381,7 @@ if __name__ == '__main__':
                             help='DNS server to use, default '+dns_resolver_name)
     parser.add_argument("--cache-directory",default=cache_directory,
                         help="Directory where to cache generated tables, default "+cache_directory)
-    parser.add_argument("--cache-time",default=cache_time,type=int,
+    parser.add_argument("--cache-time",default=cache_time//60,type=int,
                         help="How many minutes to cache generated tables, default "+str(cache_time//60))
     parser.add_argument("--command-timeout",default=command_timeout,type=int,
                         help="Timeout for receiving command from remote end (seconds), default "+str(command_timeout))

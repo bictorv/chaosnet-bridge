@@ -1,0 +1,22 @@
+# /etc/systemd/system/nic-hostname-server.service
+[Unit]
+Description=NIC Hostname server
+Documentation=https://github.com/bictorv/chaosnet-bridge
+Requires=network-online.target
+Wants=nss-lookup.target
+After=network-online.target
+After=nss-lookup.target
+
+[Service]
+# YOU NEED TO UPDATE THE PATHS HERE MANUALLY
+Type=simple
+# For this to work (on Raspbian trixie) the script can't be in a user homedir
+# Use e.g. mount --bind /home/pi/chaosnet-bridge /opt/cbridge as a workaround.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+WorkingDirectory=/opt/cbridge/tools
+ExecStart=/usr/bin/python3 /opt/cbridge/tools/nic-hostname-server.py --tcp
+
+[Install]
+WantedBy=multi-user.target
