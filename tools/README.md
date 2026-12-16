@@ -13,6 +13,7 @@ Servers, written in Python using the NCP "API" of cbridge:
 - loadd.py - a server for the LOAD protocol (mainly for timesharing machines).
 - minid.py - a server for the MINI file transfer protocol (not well tested).
 - named.py - a server for the NAME protocol (used by finger.c, or :NAME or :F in ITS)
+- nic-hostname-server.py - a server for the NIC Hostname protocol ([RFC 953](https://datatracker.ietf.org/doc/html/rfc953)), using the HOSTNAME contact (or TCP port 101)
 
 Clients, written in Python using the NCP "API" of cbridge:
 - echotest.py - a client for the ECHO and BABEL protocols, for testing/debugging purposes.
@@ -33,3 +34,4 @@ The Python servers and clients use support libraries:
 - chaosnet.py - basic Chaosnet access. See the e.g. classes PacketConn, StreamConn, BroadcastConn, and Simple for "simple" protocols. It also has some DNS support functions.
 - watcher.py - a PyQt6 library for running persistent background threads, including a class for watching the online status of users on hosts.
 - dnspython - library for low-level DNS, see [documentation](https://dnspython.readthedocs.io/en/latest/). Install by e.g. `pip3 install dnspython`.
+- casefoldset.py - a simple implementation of a casefold set.

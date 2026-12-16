@@ -3,7 +3,7 @@
 # Copyright © 2026 Björn Victor (bjorn@victor.se)
 # Implementation of the NIC Hostname Server Protocol, see RFC 953,
 # using Chaosnet DNS data, adding any non-private IP addresses.
-# Can run as a Chaosnet or TCP server.
+# Can run as a server on Chaosnet or TCP.
 
 #    Licensed under the Apache License, Version 2.0 (the "License");
 #    you may not use this file except in compliance with the License.
@@ -35,6 +35,8 @@ from TCPconn import TCPconn
 from casefoldset import CasefoldSet
 
 debug = False
+# This is our Chaosnet address domain
+chaos_address_domain = "CH-ADDR.NET."
 
 def nic_server_response(conn, cmd, args=[], chaos_p=False, timeout=2):
     if isinstance(conn, StreamConn) or chaos_p:
@@ -82,7 +84,7 @@ def nic_server_response(conn, cmd, args=[], chaos_p=False, timeout=2):
 
 def get_all_chaos_hosts(nohosts=False, nonets=True, nodoms=False, noaliases=False, noversions=False):
     # The root of all info is the address domain.
-    z = dns.zone.from_xfr(dns.query.xfr(dns_resolver_address, 'CH-ADDR.NET.', rdclass=dns.rdataclass.CH))
+    z = dns.zone.from_xfr(dns.query.xfr(dns_resolver_address, chaos_address_domain, rdclass=dns.rdataclass.CH))
     if not nohosts:
         # All PTRs that have a real address
         ahpairs = sorted([(int(a.to_text(),8),x.target.to_text(omit_final_dot=True)) for (a,_,x) in z.iterate_rdatas(dns.rdatatype.PTR) if int(a.to_text(),8) & 0xff != 0],key=lambda x:x[0]) if not nohosts else []
@@ -110,10 +112,11 @@ def get_all_chaos_hosts(nohosts=False, nonets=True, nodoms=False, noaliases=Fals
         aliases = None
     # Versions of all the domains
     if not noversions:
-        # We already have the address domain
-        versions = sorted([("CH-ADDR.NET",s.serial) for (_,_,s) in z.iterate_rdatas(dns.rdatatype.SOA)] +\
-                          [get_soa_version(d) for d in doms if get_soa_version(d) is not None],
-                          key=lambda x:x[0])
+        # We already have the address zone
+        versions =  sorted([(z.origin.to_text(),z.get_soa().serial)] +\
+                           [get_soa_version(d) for d in doms if get_soa_version(d) is not None],
+                           # sort by domain name
+                           key=lambda x:x[0])
     else:
         versions = None
     return hosts,nets,doms,aliases,versions
@@ -160,6 +163,7 @@ def get_all_cnames(doms):
     # Return a unified dict from realname to aliases
     return {r0:[a for (r,a) in cnames if r==r0] for r0 in {r for (r,_) in cnames}}
 
+@functools.cache
 def get_cnames(dom):
     z = dns.zone.from_xfr(dns.query.xfr(dns_resolver_address, dom, rdclass=dns.rdataclass.CH, relativize=False), relativize=False)
     # (realname, alias) pairs
@@ -187,14 +191,14 @@ def get_table(timeout, nodom=False):
              "; generated "+datetime.now().astimezone().strftime("%F %T %z (%Z)")+".",
              ";"]
     sv = sorted(versions,key=lambda p:p[0].lower())
+    # Wrap the zone serial descriptions, but avoid linebreaks within a zone description
     resp += map(lambda l:l.replace("_"," "),
                 textwrap.wrap("Based on Chaos DNS zones "+\
                               ", ".join(map(lambda p:"{}_serial_{}".format(p[0],p[1]),
-                                            sv[:-1]))+" and {}_serial_{}".format(sv[-1][0],sv[-1][1])+".",
-                              width=72,break_on_hyphens=False,initial_indent="; ",subsequent_indent="; "))
+                                            sv[:-1]))+", and {}_serial_{}".format(sv[-1][0],sv[-1][1])+".",
+                              width=78,break_on_hyphens=False,initial_indent="; ",subsequent_indent="; "))
     resp += [";"]
-    # DOMAIN is useless
-    # Don't include networks since the numbers are Chaos-specific
+    # DOMAIN is useless, and don't include NETWORKs since the numbers are Chaos-specific.
     for h in hosts:
         resp += get_info_for_hname(h, timeout, nodom=nodom, aliases=aliases[h] if h in aliases else None)
     return ["BEGIN:"] + resp + ["END:"]
@@ -203,7 +207,7 @@ def get_info_for_haddr(haddr, timeout, nodom=False):
     if (isinstance(haddr, str) and re.match("^[0-7]+$", haddr)) or (isinstance(haddr,int) and haddr <= 0xffff):
         if isinstance(haddr, str):
             haddr = int(haddr, 8)
-        hptr = "{:o}.CH-ADDR.NET".format(haddr)
+        hptr = "{:o}.{}".format(haddr, chaos_address_domain)
         cl = "CH"
     else:
         hptr = ipaddress.ip_address(haddr).reverse_pointer
@@ -225,23 +229,23 @@ def get_host_info(name, timeout=2):
         # Look for CHaosnet data manually. IP addresses are gotten from gethostbyname_ex.
         h = dns.query.udp(dns.message.make_query(name, dns.rdatatype.ANY, rdclass=dns.rdataclass.CH), dns_resolver_address, timeout=timeout)
         aname = None
-        # answer is a set, find only the interesting ones
-        for t in h.answer:
-            if aname is None:
-                # Pick up the expanded/pretty name from the answer
-                aname = t.name.to_text(omit_final_dot=True)
-            # t is a dns.rrset.RRset object
-            if t.rdtype == dns.rdatatype.HINFO and len(hinfo) == 0:
-                for d in t:
-                    hinfo['os'] = str(d.os.decode())
-                    hinfo['cpu'] = str(d.cpu.decode())
-            elif t.rdtype == dns.rdatatype.A:
-                for d in t:
-                    a.append(d.address)
+        if len(h.answer) > 0:
+            # Pick up the expanded/pretty name from the answer
+            aname = h.answer[0].name.to_text(omit_final_dot=True)
+            # Did we get a HINFO record?
+            hin = next(rr for rr in h.answer if rr.rdtype == dns.rdatatype.HINFO)
+            if hin is not None:
+                hinfo['os'] = hin[0].os.decode()
+                hinfo['cpu'] = hin[0].cpu.decode()
+            # Get addresses (they are all collected in one RRSet)
+            a = [d.address for d in next(rr for rr in h.answer if rr.rdtype == dns.rdatatype.A) 
+                 # @@@@ maybe care about this in the future?
+                 # if d.domain.to_text().upper() == chaos_address_domain
+                 ]
     except dns.exception.DNSException as e:
         print("Error", e, file=sys.stderr)
         return None
-    a.sort()
+    a.sort()                    # Sort the addresses
     return {'name': [name if aname is None else aname], 'addrs':a, 'hinfo':hinfo}
 
 def get_info_for_hname(hname, timeout, nodom=False, aliases=None):
@@ -257,9 +261,7 @@ def get_info_for_hname(hname, timeout, nodom=False, aliases=None):
             # Only save non-private IP addrs
             info['addrs'] += [i for i in ips if not ipaddress.ip_address(i).is_private]
             gotip = True
-            # don't do this, it can pick up aliases through sharing private IPs
-            if False and name.lower() not in map(lambda x:x.lower(),info['name']):
-                info['name'].append(name)
+            # Don't collect aliases from gethostbyname_ex, it can pick them up through sharing private IPs
     except socket.error as msg:
         if debug:
             print("gethostbyname_ex: {}".format(msg), file=sys.stderr)
@@ -267,6 +269,7 @@ def get_info_for_hname(hname, timeout, nodom=False, aliases=None):
         for a in aliases:
             if a.lower() not in map(lambda x:x.lower(),info['name']):
                 info['name'].append(a)
+    # Did we at least get some addresses?
     if info and 'addrs' in info and info['addrs']:
         if nodom:               # Make a list of unique short names
             info['name'] = list(CasefoldSet([n.split(".", maxsplit=1)[0] for n in info['name']]))
@@ -307,6 +310,9 @@ if __name__ == '__main__':
                             help='Turn on debug printouts')
     parser.add_argument("-s",'--dns-server',default=dns_resolver_name,
                             help='DNS server to use, default '+dns_resolver_name)
+    # Maybe do this?
+    # parser.add_argument("-A",'--chaos-address-domain',default=chaos_address_domain,
+    #                         help='Domain where Chaosnet addresses are, default '+chaos_address_domain)
     parser.add_argument("-t",'--timeout',default=2,type=int,
                             help='DNS timeout in seconds, default 2')
     parser.add_argument("-m",'--maxthreads',default=10,type=int,
@@ -322,6 +328,9 @@ if __name__ == '__main__':
     args = parser.parse_args()
 
     dns_resolver_address = set_dns_resolver_address(args.dns_server)
+    # Maybe do this?
+    # if args.chaos_address_domain:
+    #     chaos_address_domain = args.chaos_address_domain.upper()
 
     if args.debug:
         debug = True
@@ -345,7 +354,8 @@ if __name__ == '__main__':
             elif args.tcp:
                 c = TCPconn()
             c.set_debug(debug)
-            h = c.listen("NIC-HOSTNAME" if args.chaos else 101)
+            # The contact name is the service name, see https://www.iana.org/assignments/service-names-port-numbers?page=3
+            h = c.listen("HOSTNAME" if args.chaos else 101)
             if debug:
                 print("Conn from {}".format(h), file=sys.stderr)
             if args.chaos:
