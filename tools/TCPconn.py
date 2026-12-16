@@ -105,6 +105,7 @@ class TCPconn:
             print("\r\nAccepted conn from {!r}".format(addr), file=sys.stderr)
         self.sock.close()
         self.sock = conn
+        self.remote = addr
         return addr
 
     def get_message(self, length=488):
