@@ -22,12 +22,18 @@
 # - HNAME, HADDR (but no shortnames or aliases)
 # - ALL gives all hosts in Chaos DNS, including any IP addresses, and unique shortnames
 # - ALL-OLD same without domain ending
+# - ALL-LISPM [extension!] all hosts in LISPM/4.1BSD/RFC608 format, including NET entries
+# - ALL-LISPM-OLD [extension!] same without domain ending
 # - DOMAINS - both useless and makes TOPS-20 barf, but still
 # but not
 # - ALL-INGWAY - gateways are always local
 #
 # Note that neither ALL nor ALL-OLD include NET, GATEWAY or DOMAIN entries.
 # Note that HNAME and HADDR responses lack aliases which may appear in ALL/ALL-OLD responses.
+
+# TODO:
+# - fix -OLD format to handle the non-unique short names somehow?
+# - maybe fix HNAME/HADDR to include all aliases etc, but it would be expensive. Quicker to grep the cached table?
 
 import sys, socket, threading, re, time, ipaddress, functools, os
 # dnspython
@@ -48,26 +54,32 @@ command_timeout = 5             # seconds
 
 def nic_server_response(conn, cmd, args=[], chaos_p=False, timeout=2):
     if isinstance(conn, StreamConn) or chaos_p:
-        eol = b"\215"
+        eol = b"\215"           # On Chaosnet, use LISPM Newline
+        tab = b"\211"           # and Tab
     else:
-        eol = b"\r\n"
+        eol = b"\r\n"           # Else use standard Internet CRLF
+        tab = "\t"              # and tab
     resp = ["ERR : ILLCOM : Command not recognized :"]
     if cmd == "HELP":
         resp = ["NIC Internet Hostname Server (RFC 953)",
                 "Keyword\tResponse",
-                "HELP\tThis information",
-                "VERSION\t\"VERSION: <string>\"",
+                "HELP"+tab+"This information",
+                "VERSION"+tab+"\"VERSION: <string>\"",
                 "HNAME <hostname>",
-                "\tOne or more matching host table entries",
+                tab+"One or more matching host table entries",
                 "HADDR <hostaddr>",
-                "\tOne or more matching host table entries",
-                "ALL\tThe entire host table",
+                tab+"One or more matching host table entries",
+                "ALL"+tab+"The entire host table",
                 "ALL-OLD",
-                "\tThe entire host table without domain style names",
-                "ALL-INGWAY",
-                "\tAll known gateways in TENEX/TOPS-20 INTERNET.GATEWAYS format",
+                tab+"The entire host table without domain style names",
+                "ALL-LISPM",
+                tab+"The entire host table in LISPM/RFC608 format",
+                "ALL-LISPM-OLD",
+                tab+"The entire host table in LISPM/RFC608 format without domain style names",
+                # "ALL-INGWAY",
+                # "\tAll known gateways in TENEX/TOPS-20 INTERNET.GATEWAYS format",
                 "DOMAINS",
-                "\tThe entire top-level domain table (domains only)",
+                tab+"The entire top-level domain table (domains only)",
                 ]
     elif cmd == "VERSION":
         resp = ["VERSION: "+get_version()]
@@ -77,17 +89,17 @@ def nic_server_response(conn, cmd, args=[], chaos_p=False, timeout=2):
         resp = get_info_for_haddr(args[0], timeout)
     elif cmd == "ALL-INGWAY":
         resp = ["ERR : DIY : You have to build your own based on your local context! :"]
-    elif cmd == "DOMAINS":
+    elif cmd in "DOMAINS":
         # resp = ["ERR : DIY : You have to build your own based on your local context! :"]
         resp = get_domains()
-    elif cmd in ["ALL","ALL-OLD"]:
+    elif cmd in ["ALL","ALL-OLD","ALL-LISPM","ALL-LISPM-OLD","ALL-DOM"]: # Treat ALL-DOM as ALL
         # cache it, since it takes a long time to generate
         v = get_version()
         cf = cache_directory+"hosts."+cmd.lower()+"."+v
         resp,was_cached = get_cached_file(cf, conn, eol)
         if was_cached:
             return resp
-        resp = get_table(timeout, nodom=cmd.endswith("-OLD"))
+        resp = get_table(timeout, nodom=cmd.endswith("-OLD"), lispm_format=("-LISPM" in cmd))
         save_cached_file(cf,resp)
     elif conn is not None:
         print("Bad command received from {}".format(conn.remote), file=sys.stderr)
@@ -245,10 +257,10 @@ def make_version(versions):
     # MD5 is enough I think
     return "{}-{}".format(maxver,hashlib.md5(bytes("{!r}".format(versions),"ascii"), usedforsecurity=False).hexdigest())
 
-def get_table(timeout, nodom=False):
+def get_table(timeout, nodom=False, lispm_format=False):
     from datetime import datetime, timezone
     import textwrap
-    hosts, _, domains, aliases, versions = get_all_chaos_hosts(nonets=True)
+    hosts, nets, domains, aliases, versions = get_all_chaos_hosts(nonets=not(lispm_format))
     resp = []
     # Add comment with version and serials, use textwrap to prettify it
     resp += ["; Host table version {},".format(make_version(versions)),
@@ -262,9 +274,24 @@ def get_table(timeout, nodom=False):
                                             sv[:-1]))+", and {}_serial_{}".format(sv[-1][0],sv[-1][1])+".",
                               width=78,break_on_hyphens=False,initial_indent="; ",subsequent_indent="; "))
     resp += [";"]
-    # DOMAIN is useless and makes TOPS-20 barf, and don't include NETWORKs since the numbers are Chaos-specific.
+    if lispm_format and nets and len(nets) > 0:
+        # Only include networks for LISPM format (where it is useful)
+        resp += ["; Network{} (decimal):".format("s" if len(nets) != 1 else ""),
+                 ";"]
+        for (nnum,nnam) in nets:
+            resp += ["NET {}, {}".format(nnum,nnam)]
+        resp += [";"]           # visual separator
+    else:
+        # don't include NETWORKs since the numbers are Chaos-specific.
+        # @@@@ Consider looking for IP network names, RFC1101?
+        # @@@@ But (1) very few IP addresses in data, and (2) nobody implements 1101 anyway?
+        pass
+    # DOMAIN is useless and makes TOPS-20 barf
+    if len(hosts) > 0:
+        resp += ["; Host{}:".format("s" if len(hosts) != 1 else ""),
+                 ";"]
     for h in hosts:
-        resp += get_info_for_hname(h, timeout, nodom=nodom, aliases=aliases[h] if h in aliases else None)
+        resp += get_info_for_hname(h, timeout, nodom=nodom, aliases=aliases[h] if h in aliases else None, lispm_format=lispm_format)
     return ["BEGIN:"] + resp + ["END:"]
 
 def get_info_for_haddr(haddr, timeout, nodom=False):
@@ -312,7 +339,7 @@ def get_host_info(name, timeout=2):
     a.sort()                    # Sort the addresses
     return {'name': [name if aname is None else aname], 'addrs':a, 'hinfo':hinfo}
 
-def get_info_for_hname(hname, timeout, nodom=False, aliases=None):
+def get_info_for_hname(hname, timeout, nodom=False, aliases=None, lispm_format=False):
     resp = ["ERR : NAMNFD : Name not found :"] # Default response
     info = get_host_info(hname, timeout=timeout)
     try:
@@ -332,34 +359,49 @@ def get_info_for_hname(hname, timeout, nodom=False, aliases=None):
     if info and 'addrs' in info and info['addrs']:
         if nodom:               # Make a list of unique short names
             info['name'] = list(CasefoldSet([n.split(".", maxsplit=1)[0] for n in info['name']]))
-        ads = ["CHAOS {:o}".format(a) if isinstance(a,int) else a for a in info['addrs']]
-        resp = ["HOST : " + ", ".join(ads) +
-                " : "+", ".join(info['name'])+" : "+
-                (info['hinfo']['cpu'] if 'hinfo' in info and 'cpu' in info['hinfo'] else "") + " : "+
-                (info['hinfo']['os'] if 'hinfo' in info and 'os' in info['hinfo'] else "") + 
-                " ::"]          # Never any WKS
+        if lispm_format:
+            ads = ["CHAOS {:o}".format(a) if isinstance(a,int) else "INTERNET {}".format(a) for a in info['addrs']]
+        else:
+            ads = ["CHAOS {:o}".format(a) if isinstance(a,int) else a for a in info['addrs']]
+        cpu = (info['hinfo']['cpu'] if 'hinfo' in info and 'cpu' in info['hinfo'] else "UNKNOWN")
+        os = (info['hinfo']['os'] if 'hinfo' in info and 'os' in info['hinfo'] else "UNKNOWN")
+        if lispm_format:
+            # RFC 608
+            resp = ["HOST "+info['name'][0]+", "+\
+                    (ads[0] if len(ads) < 2 else "["+", ".join(ads)+"]") +\
+                    ", USER, {}, {}".format(os.upper(),cpu.upper()) +\
+                    ((", ["+", ".join(info['name'][1:])+"]") if len(info['name']) > 1 else "")]
+        else:
+            # RFC 952
+            resp = ["HOST : " + ", ".join(ads) +\
+                    " : "+", ".join(info['name'])+" : "+ cpu + " : "+ os +\
+                    " ::"]          # Never any WKS
     else:
         if debug:
             print("Not enough info for {}: {!r}".format(hname, info), file=sys.stderr)
         return ["ERR : NAMNFD : Name not found :"]
     return resp
 
-def nic_server(conn, timeout=2):
-    import concurrent.futures
+def nic_server(conn, timeout=2, rfc_args=None):
     try:
-        # Try some robustness: require a command within command_timeout seconds
-        # cf https://coderivers.org/blog/python-timeout/
-        with concurrent.futures.ThreadPoolExecutor() as exc:
-            f = exc.submit(conn.get_line)
-            try:
-                line = f.result(timeout=command_timeout)
-            except TimeoutError:
-                print("Timeout reading command from {}".format(conn.remote), file=sys.stderr)
-                conn.close()
-                return
+        if rfc_args is None:
+            import concurrent.futures
+            # Try some robustness: require a command within command_timeout seconds
+            # cf https://coderivers.org/blog/python-timeout/
+            with concurrent.futures.ThreadPoolExecutor() as exc:
+                f = exc.submit(conn.get_line)
+                try:
+                    line = f.result(timeout=command_timeout)
+                except TimeoutError:
+                    print("Timeout reading command from {}".format(conn.remote), file=sys.stderr)
+                    conn.close()
+                    return
+        else:
+            # Got some already in the RFC
+            line = rfc_args
         if debug:
             print("Got command line {}".format(line), file=sys.stderr)
-        cmd = str(line,"ascii").strip().split(" ",maxsplit=1)
+        cmd = (str(line,"ascii") if isinstance(line,bytes) else line).strip().split(" ",maxsplit=1)
         if debug:
             print("Command {!r} args {!r}".format(cmd[0],cmd[1:]), file=sys.stderr)
         resp = nic_server_response(conn, cmd[0].upper(), cmd[1:], timeout=timeout)
@@ -450,9 +492,12 @@ if __name__ == '__main__':
             h = c.listen("HOSTNAME" if args.chaos else 101)
             if debug:
                 print("Conn from {}".format(h), file=sys.stderr)
+            rfcargs = None
             if args.chaos:
+                if len(h) > 0 and len(h[1]) > 0:
+                    rfcargs = h[1]
                 c.send_opn()
-            xec = threading.Thread(target=nic_server, args=(c, args.timeout))
+            xec = threading.Thread(target=nic_server, args=(c, args.timeout, rfcargs))
             xec.start()
         except (BrokenPipeError, OSError, ChaosError) as msg:
             if debug:
