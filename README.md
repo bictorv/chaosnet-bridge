@@ -24,6 +24,7 @@ It also implements the transport layer of Chaosnet (using any of the above link 
 - [EXAMPLES](doc/EXAMPLES.md) for some example configurations.
 - [TLS](doc/TLS.md) for how to get a certificate for Chaosnet-over-TLS.
 - [NCP](doc/NCP.md) for how to connect a user program to Chaosnet.
+- [TOOLS](tools/README.md#tools) for some Chaosnet client and server programs.
 - [FIREWALL](doc/FIREWALL.md) for how to configure the built-in firewall. 
 - [HISTORY](doc/HISTORY.md) for some historic notes.
 - [COPYRIGHT](COPYRIGHT.md) for copyright notice and acknowledgements.
