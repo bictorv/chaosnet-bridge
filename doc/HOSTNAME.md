@@ -19,15 +19,20 @@ There are two formats for the tables:
    In this format no NETWORK, DOMAIN, or GATEWAY entries are included, since they are useless, depend on local context, or hard to generate. Also, no well-known-services list is included (so the last field is always empty, see `::` below).
 
    The syntax is as follows:
+
    `HOST :` *ADDR*, *ALTERNATE-ADDRs* (if any) `:` *HOSTNAME*, *NICKNAMEs* (if any) `:` *CPUTYPE* `:` *OPSYS* `::`
-   where *ADDR* is either an IPv4 address or `CHAOS` *NNNN* where *NNNN* is an octal number, and *ALTERNATE-ADDRs* is a list of such addresses.
+
+   where *ADDR* is either an IPv4 address or `CHAOS` *NNNN* where *NNNN* is an octal number, and *ALTERNATE-ADDRs* is a comma-separated list of such addresses.
 
 2. LISPM/[RFC608](https://datatracker.ietf.org/doc/html/rfc608) format, with NET entries, often referred to as "HOSTS2" format. This format is used e.g. by [CADR/usim](https://tumbleweed.nu/lm-3/), [LambdaDelta](https://github.com/dseagrav/ld), and [4.1BSD](https://github.com/Chaosnet/Chaosnet-for-4.1BSD) systems.
 
    The syntax is as follows:
+
    `NET` *netnum* `,` *netname*
+
    `HOST` *primaryname* `,` *addrs* `, USER,` *CPUTYPE* `,` *OPSYS* [`,` *nicknames* (if any)]
-   where *netnum* is a **decimal** Chaosnet subnet number, *addrs* is either a single address of the form `INTERNET` *ip* or `CHAOS` *NNNN*, or a list of such addresses within square brackets `[` and `]`, and *nicknames* is a list of nicknames (if any) within square brackets. (`USER` is a "status field" which is rarely used, see RFC 608.)
+
+   where *netnum* is a **decimal** Chaosnet subnet number, *addrs* is either a single address of the form `INTERNET` *ip* or `CHAOS` *NNNN*, or a comma-separated list of such addresses within square brackets `[` and `]`, and *nicknames* is a comma-separated list of nicknames (if any) within square brackets. (`USER` is a "status field" which is rarely used, see RFC 608.)
    
 The first format is retrieved using the `ALL` command, and the second using the `ALL-LISPM` command (which is an extension of RFC 953).
 
