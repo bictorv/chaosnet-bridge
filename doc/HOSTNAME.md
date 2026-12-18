@@ -14,13 +14,15 @@ The host tables are generated based on the Chaosnet DNS data available from the 
 They include globally unique shortnames (without domains) as aliases, and any non-private IPv4 addresses.
 
 There are two formats for the tables:
-1. Extended [RFC952](https://datatracker.ietf.org/doc/html/rfc952), with additional Chaosnet address records. In this format no NETWORK, DOMAIN, or GATEWAY entries are included, since they are useless or hard to generate. Also, no well-known-services list is included (so the last field is always empty, see `::` below).
+1. Extended [RFC952](https://datatracker.ietf.org/doc/html/rfc952), with additional Chaosnet address records, often referred to as "HOSTS3" format. This format is used by e.g. [ITS](https://github.com/PDP-10/its), [TOPS-20](https://github.com/bictorv/tops20-chaos) and [Multics](https://dps8m.gitlab.io/dps8m/).
+
+   In this format no NETWORK, DOMAIN, or GATEWAY entries are included, since they are useless, depend on local context, or hard to generate. Also, no well-known-services list is included (so the last field is always empty, see `::` below).
 
    The syntax is as follows:
    `HOST :` *ADDR*, *ALTERNATE-ADDRs* (if any) `:` *HOSTNAME*, *NICKNAMEs* (if any) `:` *CPUTYPE* `:` *OPSYS* `::`
    where *ADDR* is either an IPv4 address or `CHAOS` *NNNN* where *NNNN* is an octal number, and *ALTERNATE-ADDRs* is a list of such addresses.
 
-2. LISPM/[RFC608](https://datatracker.ietf.org/doc/html/rfc608) format, with NET entries.
+2. LISPM/[RFC608](https://datatracker.ietf.org/doc/html/rfc608) format, with NET entries, often referred to as "HOSTS2" format. This format is used e.g. by [CADR/usim](https://tumbleweed.nu/lm-3/), [LambdaDelta](https://github.com/dseagrav/ld), and [4.1BSD](https://github.com/Chaosnet/Chaosnet-for-4.1BSD) systems.
 
    The syntax is as follows:
    `NET` *netnum* `,` *netname*
