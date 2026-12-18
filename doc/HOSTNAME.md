@@ -53,11 +53,13 @@ You can also retrieve the host table over Chaosnet. Here, you can either connect
 
 On a LISPM, you can easily define a function to retrieve the host table, e.g. (untested, but "should work"):
 
-	(defun retrieve-host-table (&optional (from-host "nic.chaosnet.net") (output-stream t) (command "all"))
+	(defun retrieve-host-table (&optional (from-host "nic.chaosnet.net") (output-stream t) (command "all-lispm"))
 	  (with-open-stream (s (open-stream host (string-append "HOSTNAME " command) :error nil))
 	    (stream-copy-until-eof s output-stream)))
+		
+For the simple uses above, you get the host table prefixed by a `BEGIN:` line and suffixed by an `END:` line, which you will want to remove of course.
 
-On TOPS-20, you can use the IPHOST program to retrieve the host table:
+On TOPS-20, you can use the IPHOST program to retrieve the host table. See also [TOPS-20 Chaosnet documentation](https://github.com/bictorv/tops20-chaos#systemhoststxt).
 
 	@enable
 	$iphost
@@ -68,6 +70,8 @@ On TOPS-20, you can use the IPHOST program to retrieve the host table:
 	 [ Closing TCP connection ] [OK]
 	
 	IPHOST>
+
+(The IPHOST program strips the BEGIN: and END: lines.)
 
 ## Interactive use
 

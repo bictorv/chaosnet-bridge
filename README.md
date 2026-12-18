@@ -1,3 +1,5 @@
+[![Human made](https://img.shields.io/badge/Made%20by-humans-green.svg)](#no-ai-please)
+
 # The Chaosnet Bridge
 
 This program is a bridge between Chaosnet implementations. It supports different link layer implementations:
